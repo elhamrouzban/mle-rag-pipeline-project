@@ -63,10 +63,11 @@ Explain:
 
 ### 2. Embeddings And Vector Storage
 
-Create an embedding for each chunk and index it in a vector store. A local
-[Qdrant](https://qdrant.tech/documentation/quickstart/) collection or
-[FAISS](https://faiss.ai/) index is sufficient. If you use another store, name
-it and justify the tradeoff.
+Create an embedding for each chunk and index it in a retrieval backend. A local
+[Qdrant](https://qdrant.tech/documentation/quickstart/) vector-database
+collection or [FAISS](https://faiss.ai/) in-process vector index is sufficient.
+If you choose another backend, identify whether it is an index or database and
+justify its persistence and operational trade-offs.
 
 Record:
 

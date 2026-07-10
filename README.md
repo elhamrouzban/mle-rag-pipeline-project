@@ -55,9 +55,10 @@ Your repository must include:
 
 - runnable ingestion, chunking, embedding, indexing, retrieval, and generation
   code;
-- a vector-store implementation, such as
-  [Qdrant](https://qdrant.tech/documentation/) or
-  [FAISS](https://faiss.ai/), with document IDs preserved for citations;
+- a vector retrieval backend, such as the
+  [Qdrant vector database](https://qdrant.tech/documentation/) or a
+  [FAISS vector index](https://faiss.ai/), with document IDs preserved for
+  citations and the chosen persistence model explained;
 - an answer path that returns a supported cited answer or clearly abstains;
 - evaluation code that calculates `recall@k` and evaluates answer relevance
   and faithfulness;
