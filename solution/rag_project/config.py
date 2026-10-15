@@ -47,7 +47,7 @@ class Settings:
                 "mistral",
                 os.getenv("MISTRAL_API_KEY", ""),
                 "https://api.mistral.ai/v1",
-                os.getenv("MISTRAL_MODEL", "mistral-small-latest"),
+                os.getenv("MISTRAL_MODEL", "ministral-14b-latest"),
             ),
         }
         provider = providers.get(provider_name, providers["groq"])
