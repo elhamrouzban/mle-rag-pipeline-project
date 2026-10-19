@@ -18,7 +18,7 @@
 - `answer relevance`: literal required-term coverage, not a semantic relevance judge; a correct abstention receives 1.
 - `citation correctness`: answered cases cite only expected sources in accepted evidence; unsupported cases abstain without citations.
 - `faithfulness`: literal support in cited evidence for answered cases only, not semantic entailment. Live paraphrases need manual review and remain unrated; abstentions are excluded.
-- `decision accuracy`: answers supported questions and abstains on unsupported questions.
+- `decision accuracy`: answers supported questions and abstains on unsupported questions, averaged over all questions. Only `answered` and `abstained` count as decisions; `blocked_input` and `invalid_citations` are scored as incorrect for every question.
 - Ranking metrics are not rated when no supported cases exist. Faithfulness is not aggregated when there are no answers or any answer needs manual review.
 
 ## Results

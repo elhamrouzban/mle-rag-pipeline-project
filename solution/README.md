@@ -192,7 +192,9 @@ patterns. Broader safety and access-control testing remains necessary.
   and require independent review; the aggregate is also unrated if any answer
   is unreviewed.
 - Decision accuracy measures whether the pipeline answered supported questions
-  and abstained on unsupported questions.
+  and abstained on unsupported questions, averaged over all questions. Only
+  `answered` and `abstained` count as decisions; `blocked_input` and
+  `invalid_citations` are scored as incorrect for every question.
 
 These metrics form a readable project baseline. A production experiment should
 add varied human-authored queries, access controls, trace logging, and

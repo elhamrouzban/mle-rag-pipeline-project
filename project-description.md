@@ -105,7 +105,7 @@ Evaluate all cases in `questions.json` and submit
 
 - retrieval configuration and generation mode,
 - `recall@k`, mean reciprocal rank (MRR), answer relevance, faithfulness, and
-  abstention accuracy,
+  decision accuracy (answering supported questions and abstaining on unsupported ones),
 - a per-question results table,
 - analysis of at least two failures or fragile successes,
 - the chosen retrieval threshold and the evidence used to select it,

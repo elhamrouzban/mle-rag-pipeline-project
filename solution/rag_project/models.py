@@ -68,7 +68,7 @@ class EvaluationRow(BaseModel):
     relevance: float
     citation_correct: bool
     faithful: bool | None
-    abstention_correct: bool
+    decision_correct: bool
 
 
 class EvaluationSummary(BaseModel):
@@ -80,5 +80,5 @@ class EvaluationSummary(BaseModel):
     answer_relevance: float
     citation_correctness: float
     faithfulness: float | None
-    abstention_accuracy: float
+    decision_accuracy: float
     rows: list[EvaluationRow]

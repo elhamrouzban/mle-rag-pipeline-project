@@ -227,6 +227,6 @@ def test_false_abstentions_are_not_scored_as_unsupported_claims(
         should_abstain=False,
     )
     summary = evaluate(smoke_pipeline, [case])
-    assert summary.abstention_accuracy == 0
+    assert summary.decision_accuracy == 0
     assert summary.answer_relevance == 0
     assert summary.faithfulness is None

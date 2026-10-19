@@ -104,7 +104,7 @@ def evaluate(pipeline: RAGPipeline, cases: Path | None, output: Path | None) -> 
         "recall@k="
         f"{recall} "
         f"faithfulness={faithfulness} "
-        f"decision_accuracy={summary.abstention_accuracy:.3f}"
+        f"decision_accuracy={summary.decision_accuracy:.3f}"
     )
 
 

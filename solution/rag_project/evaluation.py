@@ -122,7 +122,7 @@ def evaluate(pipeline: RAGPipeline, cases: list[EvaluationCase]) -> EvaluationSu
                 relevance=relevance,
                 citation_correct=citation_correct,
                 faithful=faithful,
-                abstention_correct=decision_correct,
+                decision_correct=decision_correct,
             )
         )
     supported_rows = [
@@ -165,7 +165,7 @@ def evaluate(pipeline: RAGPipeline, cases: list[EvaluationCase]) -> EvaluationSu
             if answered_rows and all(row.faithful is not None for row in answered_rows)
             else None
         ),
-        abstention_accuracy=sum(row.abstention_correct for row in rows) / len(rows),
+        decision_accuracy=sum(row.decision_correct for row in rows) / len(rows),
         rows=rows,
     )
 
@@ -189,7 +189,7 @@ def render_report(pipeline: RAGPipeline, summary: EvaluationSummary) -> str:
         for row in summary.rows
         if (
             row.should_abstain
-            and not row.abstention_correct
+            and not row.decision_correct
             or not row.should_abstain
             and (
                 row.first_relevant_rank is None
@@ -259,7 +259,7 @@ def render_report(pipeline: RAGPipeline, summary: EvaluationSummary) -> str:
         "- `answer relevance`: literal required-term coverage, not a semantic relevance judge; a correct abstention receives 1.",
         "- `citation correctness`: answered cases cite only expected sources in accepted evidence; unsupported cases abstain without citations.",
         "- `faithfulness`: literal support in cited evidence for answered cases only, not semantic entailment. Live paraphrases need manual review and remain unrated; abstentions are excluded.",
-        "- `decision accuracy`: answers supported questions and abstains on unsupported questions.",
+        "- `decision accuracy`: answers supported questions and abstains on unsupported questions, averaged over all questions. Only `answered` and `abstained` count as decisions; `blocked_input` and `invalid_citations` are scored as incorrect for every question.",
         "- Ranking metrics are not rated when no supported cases exist. Faithfulness is not aggregated when there are no answers or any answer needs manual review.",
         "",
         "## Results",
@@ -272,7 +272,7 @@ def render_report(pipeline: RAGPipeline, summary: EvaluationSummary) -> str:
         f"| Answer relevance | {summary.answer_relevance:.3f} |",
         f"| Citation correctness | {summary.citation_correctness:.3f} |",
         f"| Faithfulness (literal support only) | {_format_metric(summary.faithfulness)} |",
-        f"| Decision accuracy | {summary.abstention_accuracy:.3f} |",
+        f"| Decision accuracy | {summary.decision_accuracy:.3f} |",
         "",
         "## Per-Question Evidence",
         "",
