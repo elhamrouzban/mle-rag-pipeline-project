@@ -10,6 +10,7 @@ from .generation import (
     ProviderGenerator,
     citations_are_valid,
     citations_in,
+    is_fallback,
 )
 from .models import Answer, SearchHit
 from .safety import filter_retrieved_evidence, unsafe_instruction
@@ -99,7 +100,7 @@ class RAGPipeline:
             )
         # Do not pass weak neighboring chunks to generation after accepting a hit.
         answer_text = self.generator.generate(question, evidence_hits)
-        if answer_text.strip().casefold() == FALLBACK_TEXT.casefold():
+        if is_fallback(answer_text):
             return Answer(
                 question=question,
                 answer=FALLBACK_TEXT,

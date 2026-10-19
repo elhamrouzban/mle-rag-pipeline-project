@@ -78,6 +78,17 @@ def citations_in(text: str) -> list[str]:
     )
 
 
+def is_fallback(text: str) -> bool:
+    """Recognize the abstention sentence despite citations, case, or punctuation."""
+
+    def normalize(value: str) -> str:
+        return " ".join(
+            re.findall(r"[a-z0-9]+", CITATION_PATTERN.sub("", value).casefold())
+        )
+
+    return normalize(text) == normalize(FALLBACK_TEXT)
+
+
 def citations_are_valid(answer: str, hits: Sequence[SearchHit]) -> bool:
     """Require at least one citation and prohibit invented source IDs."""
 

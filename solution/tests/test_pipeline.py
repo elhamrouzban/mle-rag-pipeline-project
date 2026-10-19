@@ -202,12 +202,19 @@ def test_grouped_citations_are_split_into_source_ids() -> None:
     assert citations_are_valid(answer, hits)
 
 
+@pytest.mark.parametrize(
+    "reply",
+    [
+        FALLBACK_TEXT,
+        FALLBACK_TEXT.rstrip("."),
+        f"{FALLBACK_TEXT} [billing-refunds]",
+        f"**{FALLBACK_TEXT.upper()}**",
+    ],
+)
 def test_provider_abstention_is_not_a_citation_error(
-    smoke_pipeline: RAGPipeline, monkeypatch: pytest.MonkeyPatch
+    smoke_pipeline: RAGPipeline, monkeypatch: pytest.MonkeyPatch, reply: str
 ) -> None:
-    monkeypatch.setattr(
-        smoke_pipeline.generator, "generate", lambda *args: FALLBACK_TEXT
-    )
+    monkeypatch.setattr(smoke_pipeline.generator, "generate", lambda *args: reply)
     result = smoke_pipeline.answer(
         "What invoice number and payment references are needed for duplicate payments?"
     )
