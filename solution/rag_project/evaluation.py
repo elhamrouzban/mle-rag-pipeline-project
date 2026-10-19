@@ -87,12 +87,10 @@ def evaluate(pipeline: RAGPipeline, cases: list[EvaluationCase]) -> EvaluationSu
                 faithful = True
             elif isinstance(pipeline.generator, DryRunGenerator):
                 faithful = False
-        if case.should_abstain:
-            relevance = 1.0 if final_answer.status == "abstained" else 0.0
-            citation_correct = (
-                final_answer.status == "abstained" and not final_answer.citations
-            )
-        else:
+        # Answer metrics score supported cases; decision accuracy owns abstention.
+        relevance: float | None = None
+        citation_correct: bool | None = None
+        if not case.should_abstain:
             relevance = (
                 _term_coverage(final_answer.answer, case.required_terms)
                 if final_answer.status == "answered"
@@ -158,8 +156,17 @@ def evaluate(pipeline: RAGPipeline, cases: list[EvaluationCase]) -> EvaluationSu
         retrieval_recall_at_k=recall,
         retrieval_hit_rate_at_k=hit_rate,
         mean_reciprocal_rank=mrr,
-        answer_relevance=sum(row.relevance for row in rows) / len(rows),
-        citation_correctness=sum(row.citation_correct for row in rows) / len(rows),
+        answer_relevance=(
+            sum(row.relevance or 0.0 for row in supported_rows) / len(supported_rows)
+            if supported_rows
+            else None
+        ),
+        citation_correctness=(
+            sum(row.citation_correct is True for row in supported_rows)
+            / len(supported_rows)
+            if supported_rows
+            else None
+        ),
         faithfulness=(
             sum(row.faithful is True for row in answered_rows) / len(answered_rows)
             if answered_rows and all(row.faithful is not None for row in answered_rows)
@@ -174,6 +181,12 @@ def _format_sources(sources: list[str]) -> str:
     """Produce compact source display for report tables."""
 
     return ", ".join(sources) if sources else "-"
+
+
+def _format_relevance(value: float | None) -> str:
+    """Show per-question relevance, which unsupported cases do not receive."""
+
+    return f"{value:.2f}" if value is not None else "n/a"
 
 
 def _format_metric(value: float | None) -> str:
@@ -193,8 +206,8 @@ def render_report(pipeline: RAGPipeline, summary: EvaluationSummary) -> str:
             or not row.should_abstain
             and (
                 row.first_relevant_rank is None
-                or row.relevance < 1.0
-                or not row.citation_correct
+                or (row.relevance or 0.0) < 1.0
+                or row.citation_correct is not True
                 or row.faithful is not True
             )
         )
@@ -256,11 +269,11 @@ def render_report(pipeline: RAGPipeline, summary: EvaluationSummary) -> str:
         "- `recall@k`: mean fraction of all labeled relevant documents retrieved per supported question.",
         "- `HitRate@k`: fraction of supported questions with at least one relevant retrieved document.",
         "- `MRR@k`: reciprocal rank of the first relevant chunk, averaged over supported questions; repeated sources keep their chunk positions.",
-        "- `answer relevance`: literal required-term coverage, not a semantic relevance judge; a correct abstention receives 1.",
-        "- `citation correctness`: answered cases cite only expected sources in accepted evidence; unsupported cases abstain without citations.",
+        "- `answer relevance`: literal required-term coverage on supported questions, not a semantic relevance judge; a false abstention receives 0. Unsupported questions are scored by decision accuracy instead.",
+        "- `citation correctness`: supported questions are answered with citations to expected sources in accepted evidence; a false abstention is incorrect. Unsupported questions are scored by decision accuracy instead.",
         "- `faithfulness`: literal support in cited evidence for answered cases only, not semantic entailment. Live paraphrases need manual review and remain unrated; abstentions are excluded.",
         "- `decision accuracy`: answers supported questions and abstains on unsupported questions, averaged over all questions. Only `answered` and `abstained` count as decisions; `blocked_input` and `invalid_citations` are scored as incorrect for every question.",
-        "- Ranking metrics are not rated when no supported cases exist. Faithfulness is not aggregated when there are no answers or any answer needs manual review.",
+        "- Ranking metrics, answer relevance, and citation correctness are not rated when no supported cases exist. Faithfulness is not aggregated when there are no answers or any answer needs manual review.",
         "",
         "## Results",
         "",
@@ -269,8 +282,8 @@ def render_report(pipeline: RAGPipeline, summary: EvaluationSummary) -> str:
         f"| Retrieval recall@{settings.top_k} | {_format_metric(summary.retrieval_recall_at_k)} |",
         f"| Retrieval HitRate@{settings.top_k} | {_format_metric(summary.retrieval_hit_rate_at_k)} |",
         f"| Mean reciprocal rank@{settings.top_k} | {_format_metric(summary.mean_reciprocal_rank)} |",
-        f"| Answer relevance | {summary.answer_relevance:.3f} |",
-        f"| Citation correctness | {summary.citation_correctness:.3f} |",
+        f"| Answer relevance | {_format_metric(summary.answer_relevance)} |",
+        f"| Citation correctness | {_format_metric(summary.citation_correctness)} |",
         f"| Faithfulness (literal support only) | {_format_metric(summary.faithfulness)} |",
         f"| Decision accuracy | {summary.decision_accuracy:.3f} |",
         "",
@@ -289,10 +302,17 @@ def render_report(pipeline: RAGPipeline, summary: EvaluationSummary) -> str:
             if row.faithful
             else "no"
         )
+        citation_label = (
+            "n/a"
+            if row.citation_correct is None
+            else "yes"
+            if row.citation_correct
+            else "no"
+        )
         lines.append(
             f"| {row.id} | {_format_sources(row.expected_sources)} | "
             f"{_format_sources(row.retrieved_sources)} | {row.status} | "
-            f"{row.relevance:.2f} | {'yes' if row.citation_correct else 'no'} | "
+            f"{_format_relevance(row.relevance)} | {citation_label} | "
             f"{support_label} | "
             f"{_format_sources(row.safety_events)} |"
         )
@@ -302,7 +322,7 @@ def render_report(pipeline: RAGPipeline, summary: EvaluationSummary) -> str:
             lines.append(
                 f"- `{row.id}` requires inspection: status `{row.status}`, "
                 f"retrieved `{_format_sources(row.retrieved_sources)}`, "
-                f"relevance `{row.relevance:.2f}`, faithful `{row.faithful}`."
+                f"relevance `{_format_relevance(row.relevance)}`, faithful `{row.faithful}`."
             )
     else:
         lines.append(

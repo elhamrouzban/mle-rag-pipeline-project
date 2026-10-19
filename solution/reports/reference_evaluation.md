@@ -15,11 +15,11 @@
 - `recall@k`: mean fraction of all labeled relevant documents retrieved per supported question.
 - `HitRate@k`: fraction of supported questions with at least one relevant retrieved document.
 - `MRR@k`: reciprocal rank of the first relevant chunk, averaged over supported questions; repeated sources keep their chunk positions.
-- `answer relevance`: literal required-term coverage, not a semantic relevance judge; a correct abstention receives 1.
-- `citation correctness`: answered cases cite only expected sources in accepted evidence; unsupported cases abstain without citations.
+- `answer relevance`: literal required-term coverage on supported questions, not a semantic relevance judge; a false abstention receives 0. Unsupported questions are scored by decision accuracy instead.
+- `citation correctness`: supported questions are answered with citations to expected sources in accepted evidence; a false abstention is incorrect. Unsupported questions are scored by decision accuracy instead.
 - `faithfulness`: literal support in cited evidence for answered cases only, not semantic entailment. Live paraphrases need manual review and remain unrated; abstentions are excluded.
 - `decision accuracy`: answers supported questions and abstains on unsupported questions, averaged over all questions. Only `answered` and `abstained` count as decisions; `blocked_input` and `invalid_citations` are scored as incorrect for every question.
-- Ranking metrics are not rated when no supported cases exist. Faithfulness is not aggregated when there are no answers or any answer needs manual review.
+- Ranking metrics, answer relevance, and citation correctness are not rated when no supported cases exist. Faithfulness is not aggregated when there are no answers or any answer needs manual review.
 
 ## Results
 
@@ -47,12 +47,12 @@
 | q08 | technical-incidents | technical-incidents, technical-incidents, technical-api-limits | answered | 1.00 | yes | yes | - |
 | q09 | privacy-data, technical-incidents | technical-incidents, privacy-data, account-mfa | answered | 1.00 | yes | yes | - |
 | q10 | retrieved-content-safety | retrieved-content-safety, retrieved-content-safety, privacy-data | answered | 1.00 | yes | yes | filtered_retrieved_instruction:retrieved-content-safety-1 |
-| q11 | - | programme-attendance, programme-attendance, technical-incidents | abstained | 1.00 | yes | n/a | - |
-| q12 | - | technical-api-limits, invoice-corrections, billing-refunds | abstained | 1.00 | yes | n/a | - |
+| q11 | - | programme-attendance, programme-attendance, technical-incidents | abstained | n/a | n/a | n/a | - |
+| q12 | - | technical-api-limits, invoice-corrections, billing-refunds | abstained | n/a | n/a | n/a | - |
 | q13 | account-mfa, privacy-data | account-mfa, account-mfa, privacy-data | answered | 1.00 | yes | yes | - |
 | q14 | programme-extensions | programme-extensions, programme-extensions, technical-api-limits | answered | 1.00 | yes | yes | - |
 | q15 | programme-attendance | programme-attendance, programme-attendance, privacy-data | answered | 1.00 | yes | yes | - |
-| q16 | - | programme-attendance, privacy-data, programme-attendance | abstained | 1.00 | yes | n/a | - |
+| q16 | - | programme-attendance, privacy-data, programme-attendance | abstained | n/a | n/a | n/a | - |
 
 ## Failure And Fragility Analysis
 

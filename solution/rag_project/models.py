@@ -65,8 +65,8 @@ class EvaluationRow(BaseModel):
     answer: str
     citations: list[str]
     safety_events: list[str]
-    relevance: float
-    citation_correct: bool
+    relevance: float | None
+    citation_correct: bool | None
     faithful: bool | None
     decision_correct: bool
 
@@ -77,8 +77,8 @@ class EvaluationSummary(BaseModel):
     retrieval_recall_at_k: float | None
     retrieval_hit_rate_at_k: float | None
     mean_reciprocal_rank: float | None
-    answer_relevance: float
-    citation_correctness: float
+    answer_relevance: float | None
+    citation_correctness: float | None
     faithfulness: float | None
     decision_accuracy: float
     rows: list[EvaluationRow]

@@ -230,3 +230,40 @@ def test_false_abstentions_are_not_scored_as_unsupported_claims(
     assert summary.decision_accuracy == 0
     assert summary.answer_relevance == 0
     assert summary.faithfulness is None
+
+
+def test_answer_metrics_score_supported_questions_only(
+    smoke_pipeline: RAGPipeline, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from solution.rag_project.generation import FALLBACK_TEXT
+
+    def generate(question: str, hits: Sequence[SearchHit]) -> str:
+        if "duplicate" in question:
+            return "Send the invoice number. [billing-refunds]"
+        return FALLBACK_TEXT
+
+    monkeypatch.setattr(smoke_pipeline.generator, "generate", generate)
+    cases = [
+        EvaluationCase(
+            id="supported",
+            question="What invoice number and payment references are needed for duplicate payments?",
+            expected_sources=["billing-refunds"],
+            required_terms=["invoice number", "payment references"],
+            should_abstain=False,
+        ),
+        EvaluationCase(
+            id="unsupported",
+            question="How much is the annual enterprise subscription?",
+            expected_sources=[],
+            required_terms=[],
+            should_abstain=True,
+        ),
+    ]
+    summary = evaluate(smoke_pipeline, cases)
+    # Counting the correct abstention would inflate relevance to 0.75.
+    assert summary.answer_relevance == 0.5
+    assert summary.citation_correctness == 1
+    assert summary.decision_accuracy == 1
+    assert summary.rows[1].relevance is None
+    assert summary.rows[1].citation_correct is None
+    assert "| unsupported | - |" in render_report(smoke_pipeline, summary)

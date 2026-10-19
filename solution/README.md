@@ -185,8 +185,11 @@ patterns. Broader safety and access-control testing remains necessary.
 - MRR uses the first relevant chunk's rank. Several chunks from one source
   still occupy several context slots. Ranking metrics use safety-filtered
   chunks before applying the evidence threshold.
-- Answer relevance is a transparent labeled-key-fact coverage rubric.
-- Citation correctness checks expected source IDs against accepted evidence.
+- Answer relevance is a transparent labeled-key-fact coverage rubric, scored
+  on supported questions only.
+- Citation correctness checks expected source IDs against accepted evidence,
+  scored on supported questions only. Unsupported questions are scored by
+  decision accuracy, so a correct abstention is not counted twice.
 - Faithfulness checks literal support across retrieved chunks of the cited
   source, not semantic entailment. Abstentions are excluded. Nonliteral live answers remain unrated
   and require independent review; the aggregate is also unrated if any answer
