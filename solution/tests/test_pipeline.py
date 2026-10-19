@@ -9,6 +9,7 @@ from solution.rag_project.generation import (
     FALLBACK_TEXT,
     DryRunGenerator,
     citations_are_valid,
+    citations_in,
 )
 from solution.rag_project.models import SearchHit
 from solution.rag_project.pipeline import RAGPipeline
@@ -180,6 +181,25 @@ def test_malformed_citations_cannot_hide_beside_valid_ones(
 ) -> None:
     hits, _ = smoke_pipeline.retrieve("duplicate payments invoice")
     assert not citations_are_valid(f"Refund. [billing-refunds] [{invented}]", hits)
+    assert not citations_are_valid(f"Refund. [billing-refunds, {invented}]", hits)
+
+
+def test_grouped_citations_are_split_into_source_ids() -> None:
+    hits = [
+        SearchHit(
+            chunk_id=f"{source}-0",
+            document_id=source,
+            title=source,
+            text="Verified fact.",
+            position=0,
+            score=0.9,
+        )
+        for source in ["billing-refunds", "invoice-corrections"]
+    ]
+    answer = "Refund. [billing-refunds, invoice-corrections] Fix. [billing-refunds]"
+
+    assert citations_in(answer) == ["billing-refunds", "invoice-corrections"]
+    assert citations_are_valid(answer, hits)
 
 
 def test_provider_abstention_is_not_a_citation_error(
