@@ -1,7 +1,7 @@
 # Reference Solution
 
 This folder contains a complete local reference implementation for the
-Northstar RAG pipelines project. It is deliberately modular: document
+Northstar RAG pipelines project. It is modular: document
 ingestion, chunking, embeddings, vector storage, answer generation, guardrails,
 and evaluation are separate responsibilities that can be inspected or
 replaced independently.
@@ -9,14 +9,14 @@ replaced independently.
 The default implementation uses:
 
 - [Sentence Transformers](https://sbert.net/) with
-  `sentence-transformers/all-MiniLM-L6-v2` for dense semantic embeddings;
+  `sentence-transformers/all-MiniLM-L6-v2` for dense semantic embeddings,
 - [Qdrant local mode](https://qdrant.tech/documentation/quickstart/) for a
-  genuine vector database without a hosted service;
+  genuine vector database without a hosted service,
 - [Groq](https://console.groq.com/docs/openai) as the primary optional
   generation provider and
   [Mistral](https://docs.mistral.ai/capabilities/completion/) as an alternative,
   both called through the
-  [OpenAI Python library](https://github.com/openai/openai-python);
+  [OpenAI Python library](https://github.com/openai/openai-python),
 - deterministic extractive generation when no API key is configured, allowing
   the complete evaluation workflow to run without network generation cost.
 
@@ -24,15 +24,15 @@ The default implementation uses:
 
 ```mermaid
 flowchart LR
-    A["Markdown sources"] --> B["Paragraph-aware chunks"]
-    B --> C["Sentence Transformer embeddings"]
-    C --> D["Qdrant local collection"]
-    Q["Question"] --> E["Top-k retrieval"]
+    A["Markdown<br>sources"] --> B["Paragraph-aware<br>chunks"]
+    B --> C["Sentence Transformer<br>embeddings"]
+    C --> D["Qdrant local<br>collection"]
+    Q["Question"] --> E["Top-k<br>retrieval"]
     D --> E
-    E --> F["Safety filter and threshold"]
-    F --> G["Dry or live generation"]
-    G --> H["Citation validator"]
-    H --> I["Evaluation report"]
+    E --> F["Safety filter<br>and threshold"]
+    F --> G["Dry or live<br>generation"]
+    G --> H["Citation<br>validator"]
+    H --> I["Evaluation<br>report"]
 ```
 
 ## Project structure
@@ -95,7 +95,7 @@ uv run python -m solution.rag_project evaluate \
 This writes `storage/calibration_evaluation.md` and its JSON trace without
 overwriting the reference report. Use these six cases to inspect false answers
 and false abstentions when choosing `MIN_SCORE`. The extractive baseline may
-still fail on related policies; inspect its answers, not just their citations.
+still fail on related policies. Inspect its answers, not just their citations.
 Freeze your choices before the final evaluation; do not retune on its labels.
 
 ### 4. Generate The Final Evaluation Report
@@ -170,12 +170,12 @@ The extractive baseline requires shared query terms plus a matching topic,
 phrase, or numeric identifier. It returns the accepted passages from the selected
 source in document order, so instructions are not lost behind a definition.
 This lexical guard is not a semantic answerability judge and can still make
-mistakes. The live prompt also requires the same subject and conditions; that
+mistakes. The live prompt also requires the same subject and conditions. That
 instruction is not a guarantee either.
 
 The small injection filter detects the supplied attack patterns, not every
 possible manipulation. It can also reject legitimate quotations of those
-patterns; broader safety and access-control testing remains necessary.
+patterns. Broader safety and access-control testing remains necessary.
 
 ### What Does The Report Measure?
 

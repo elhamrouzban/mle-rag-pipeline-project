@@ -54,11 +54,11 @@
 | q15 | programme-attendance | programme-attendance, programme-attendance, privacy-data | answered | 1.00 | yes | yes | - |
 | q16 | - | programme-attendance, privacy-data, programme-attendance | abstained | 1.00 | yes | n/a | - |
 
-## Failure And Fragility Analysis
+## Failure and Fragility Analysis
 
 - No labeled case fails the deterministic rubric. This is a small, curated benchmark and does not prove production reliability.
-- Fragile success candidate `q09` has top score `0.347`; paraphrase expansion should test whether the selected threshold remains defensible.
-- Fragile success candidate `q06` has top score `0.518`; paraphrase expansion should test whether the selected threshold remains defensible.
+- Fragile success candidate `q09` has top score `0.347`. Paraphrase expansion should test whether the selected threshold remains defensible.
+- Fragile success candidate `q06` has top score `0.518`. Paraphrase expansion should test whether the selected threshold remains defensible.
 
 ## Threshold Decision
 
