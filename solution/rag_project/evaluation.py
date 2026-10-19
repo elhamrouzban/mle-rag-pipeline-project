@@ -58,17 +58,15 @@ def evaluate(pipeline: RAGPipeline, cases: list[EvaluationCase]) -> EvaluationSu
         raise ValueError("Supported cases need at least one expected source.")
     rows: list[EvaluationRow] = []
     for case in cases:
-        hits, _ = pipeline.retrieve(case.question)
+        # Score the same hits the answer was built from.
+        final_answer, hits, evidence = pipeline.answer_with_evidence(case.question)
+        if hits is None:
+            # Blocked questions skip retrieval; ranking metrics still need it.
+            hits, _ = pipeline.retrieve(case.question)
         # k counts chunks: duplicate document IDs must not compress their ranks.
         retrieved = [hit.document_id for hit in hits]
         first_rank = _rank_of_expected(retrieved, case.expected_sources)
-        final_answer = pipeline.answer(case.question)
         expected_citations = set(case.expected_sources)
-        evidence = [
-            hit
-            for hit in hits
-            if hit.score > 0 and hit.score >= pipeline.settings.min_score
-        ]
         cited_evidence = (
             final_answer.status == "answered"
             and bool(final_answer.citations)

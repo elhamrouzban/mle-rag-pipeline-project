@@ -71,25 +71,50 @@ class RAGPipeline:
         safe_hits, events = filter_retrieved_evidence(raw_hits)
         return safe_hits[:limit], events
 
+    def accepted_evidence(self, hits: list[SearchHit]) -> list[SearchHit]:
+        """Keep only hits that pass the evidence threshold."""
+
+        return [
+            hit
+            for hit in hits
+            if hit.score > 0 and hit.score >= self.settings.min_score
+        ]
+
     def answer(self, question: str) -> Answer:
         """Return a grounded answer or a visible blocked/abstained outcome."""
 
+        return self.answer_with_evidence(question)[0]
+
+    def answer_with_evidence(
+        self, question: str
+    ) -> tuple[Answer, list[SearchHit] | None, list[SearchHit]]:
+        """Return the answer with its retrieved and accepted hits.
+
+        Retrieved hits are None when the question is rejected before retrieval.
+        """
+
         if not question.strip():
-            return Answer(question=question, answer=FALLBACK_TEXT, status="abstained")
+            answer = Answer(question=question, answer=FALLBACK_TEXT, status="abstained")
+            return answer, None, []
         if unsafe_instruction(question):
-            return Answer(
+            answer = Answer(
                 question=question,
                 answer="Request blocked by input safety policy.",
                 status="blocked_input",
                 safety_events=["blocked_user_instruction"],
             )
+            return answer, None, []
         hits, events = self.retrieve(question)
+        answer = self._answer_from_hits(question, hits, events)
+        return answer, hits, self.accepted_evidence(hits)
+
+    def _answer_from_hits(
+        self, question: str, hits: list[SearchHit], events: list[str]
+    ) -> Answer:
+        """Apply the threshold, generate, and validate citations."""
+
         retrieved_sources = list(dict.fromkeys(hit.document_id for hit in hits))
-        evidence_hits = [
-            hit
-            for hit in hits
-            if hit.score > 0 and hit.score >= self.settings.min_score
-        ]
+        evidence_hits = self.accepted_evidence(hits)
         if not evidence_hits:
             return Answer(
                 question=question,
