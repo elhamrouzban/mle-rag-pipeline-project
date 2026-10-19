@@ -125,7 +125,8 @@ embedding model, not from that smoke substitute.
 uv run python -m solution.rag_project index
 ```
 
-This diagnostic prints the chunk count and embedding model. To inspect a local
+This diagnostic prints the chunk count per document, the embedding model,
+and a sample chunk with its source metadata. To inspect a local
 collection on disk, set `VECTOR_STORAGE_PATH=storage/qdrant` in `.env`.
 Every command still rebuilds it; this is not incremental indexing. Generated
 `storage/` files are ignored by Git, and only one process may open a given local

@@ -23,6 +23,9 @@ def test_cli_commands_close_persistent_storage(
         result = runner.invoke(main, ["--hash-smoke", "index"])
         assert result.exit_code == 0, result.output
         assert "Indexed" in result.output
+        assert "account-mfa: " in result.output
+        assert '"document_id": "account-mfa"' in result.output
+        assert '"position": 0' in result.output
     result = runner.invoke(
         main, ["--hash-smoke", "evaluate", "--output", str(tmp_path / "report.md")]
     )

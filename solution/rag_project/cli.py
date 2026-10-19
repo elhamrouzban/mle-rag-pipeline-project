@@ -1,6 +1,7 @@
 """Command-line entry points for building, querying, and evaluating the solution."""
 
 import json
+from collections import Counter
 from dataclasses import replace
 from pathlib import Path
 
@@ -47,12 +48,18 @@ def main(context: click.Context, hash_smoke: bool, min_score: float | None) -> N
 @main.command()
 @click.pass_obj
 def index(pipeline: RAGPipeline) -> None:
-    """Print the index configuration after rebuilding source chunks."""
+    """Print the chunk-count summary and a sample chunk with its metadata."""
 
     click.echo(
         f"Indexed {len(pipeline.chunks)} chunks with "
         f"{pipeline.settings.embedding_model} in Qdrant local mode."
     )
+    for document_id, count in Counter(
+        chunk.document_id for chunk in pipeline.chunks
+    ).items():
+        click.echo(f"  {document_id}: {count} chunks")
+    click.echo("Sample chunk:")
+    click.echo(json.dumps(pipeline.chunks[0].model_dump(mode="json"), indent=2))
 
 
 @main.command()
