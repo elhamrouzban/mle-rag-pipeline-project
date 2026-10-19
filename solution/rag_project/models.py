@@ -66,16 +66,19 @@ class EvaluationRow(BaseModel):
     citations: list[str]
     safety_events: list[str]
     relevance: float
-    faithful: bool
+    citation_correct: bool
+    faithful: bool | None
     abstention_correct: bool
 
 
 class EvaluationSummary(BaseModel):
     """Aggregate metrics and inspectable rows from one evaluation run."""
 
-    retrieval_recall_at_k: float
-    mean_reciprocal_rank: float
+    retrieval_recall_at_k: float | None
+    retrieval_hit_rate_at_k: float | None
+    mean_reciprocal_rank: float | None
     answer_relevance: float
-    faithfulness: float
+    citation_correctness: float
+    faithfulness: float | None
     abstention_accuracy: float
     rows: list[EvaluationRow]

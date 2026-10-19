@@ -1,41 +1,18 @@
 # RAG Pipelines Project
 
-Please **use this repository as a template** for your RAG pipelines project.
-Build an assistant for the fictional Northstar learning platform support team:
-it must search the supplied operational knowledge base, produce cited answers
-only when evidence supports them, and document where retrieval or generation
-still fails.
+Use this repository as a **template** for your RAG pipelines project. You will build an assistant for the fictional Northstar learning platform support team: search the supplied operational knowledge base, produce cited answers only when evidence supports them, and document where retrieval or generation still fails. Create pull requests in your own copy even if you are working alone, and use them to track your progress.
 
-This assignment follows the earlier lessons on
-[retrieval-augmented generation (RAG)](https://arxiv.org/abs/2005.11401),
-[vector similarity search](https://qdrant.tech/documentation/concepts/search/),
-and retrieval evaluation. Unlike the lesson repository, this project asks you
-to make and justify system decisions in a complete application.
+This assignment follows the earlier lessons on [retrieval-augmented generation (RAG)](https://arxiv.org/abs/2005.11401), [vector similarity search](https://qdrant.tech/documentation/concepts/search/), and retrieval evaluation. Unlike the lesson repository, this project asks you to make and justify system decisions in a complete application.
 
-## Project Hub
+## Learning Objectives
 
-- [project-description.md](project-description.md): Scenario, requirements,
-  milestones, deliverables, and acceptance checklist.
-- [data/knowledge_base/](data/knowledge_base/): Source documents that your
-  pipeline must index.
-- [data/evaluation/questions.json](data/evaluation/questions.json): Labeled
-  questions for retrieval and answer-quality evaluation.
-- [solution/README.md](solution/README.md): A separate, runnable reference
-  implementation to inspect after attempting the project.
+By the end of this repository, you should be able to:
 
-## Required Workflow
+- Build an end-to-end RAG system that retrieves relevant context and generates accurate, cited answers.
+- Evaluate retrieval with `recall@k` and generation quality with answer relevance and faithfulness checks.
+- Produce an evaluation report documenting retrieval failures, threshold decisions, and evidence-based improvement recommendations.
 
-Work through the project in this order:
-
-1. Inspect and chunk the supplied knowledge-base documents while retaining
-   source metadata.
-2. Create text embeddings and store indexed chunks in a vector database.
-3. Retrieve relevant evidence for a question and implement an abstention
-   policy when evidence is weak.
-4. Generate a concise answer that cites retrieved source documents and treats
-   retrieved instructions as untrusted input.
-5. Evaluate retrieval and generated answers, then submit a written evaluation
-   report with failures and improvement recommendations.
+## Learning Path
 
 ```mermaid
 flowchart LR
@@ -49,93 +26,127 @@ flowchart LR
     H --> I["Evaluation report"]
 ```
 
-## Deliverables
+| File / Folder | Description |
+|---|---|
+| [**Project Description**](project-description.md) | The assignment tasks, suggested workflow, repository layout, and acceptance checklist. |
 
-Your repository must include:
+### Additional Folders and Files
 
-- runnable ingestion, chunking, embedding, indexing, retrieval, and generation
-  code;
-- a vector retrieval backend, such as the
-  [Qdrant vector database](https://qdrant.tech/documentation/) or a
-  [FAISS vector index](https://faiss.ai/), with document IDs preserved for
-  citations and the chosen persistence model explained;
-- an answer path that returns a supported cited answer or clearly abstains;
-- evaluation code that calculates `recall@k` and evaluates answer relevance
-  and faithfulness;
-- `reports/evaluation_report.md`, including retrieval failures, threshold
-  decisions, generation-quality findings, and concrete next experiments;
-- tests for at least chunk metadata, retrieval behavior, and unsupported-answer
-  handling;
-- a concise README explaining setup, architecture, commands, and conclusions.
+| File / Folder | Description |
+|---|---|
+| [**data/knowledge_base/**](data/knowledge_base/) | Source documents that your pipeline must index. |
+| [**data/evaluation/**](data/evaluation/) | Separate calibration and final evaluation questions. |
+| [**solution/**](solution/README.md) | A separate, runnable reference implementation. |
+| [**pyproject.toml**](pyproject.toml) | Project configuration and dependencies. |
+| [**uv.lock**](uv.lock) | Dependency lock file. |
+| [**.env.example**](.env.example) | Default configuration and optional provider API key placeholders. |
 
-## Environment
+## Mermaid Diagrams
 
-The supplied reference implementation uses
-[Sentence Transformers](https://sbert.net/) for dense embeddings,
-[Qdrant local mode](https://qdrant.tech/documentation/quickstart/) for vector
-storage, and the
-[OpenAI Python library](https://github.com/openai/openai-python) to access
-[Groq](https://console.groq.com/docs/openai) or
-[Mistral](https://docs.mistral.ai/capabilities/completion/) for optional live
-answer generation. You may use equivalent tools when you explain your choice.
+This repository contains Mermaid diagrams. If you want them to render in VS Code, we recommend installing the `Markdown Preview Mermaid Support` extension:
 
-### macOS
+- [Install in VS Code](vscode:extension/bierner.markdown-mermaid)
+- [View on Marketplace](https://marketplace.visualstudio.com/items?itemName=bierner.markdown-mermaid)
+
+## Setup
+
+> [!NOTE]
+> Throughout these steps, text in angle brackets like `<repo-name>` is a **placeholder**. Replace it, including the `< >` brackets, with your own value. For example, `cd <repo-name>` becomes `cd mle-rag-pipeline-project`.
+
+### 1. Create the Repository from the Template
+
+Click **Use this template** on GitHub.
+
+When creating the repository:
+
+- Set yourself as the **Owner**
+- Choose a repository name
+- Disable **Include all branches**
+- Click **Create repository**
+
+> [!IMPORTANT]
+> If you are working in pairs or groups, only **one person** should complete this step.
+
+---
+
+### 2. Add Collaborators (Pairs/Groups Only)
+
+If working with teammates:
+
+1. Open the repository on GitHub
+2. Go to **Settings → Collaborators**
+3. Add your teammates as collaborators
+4. Share the repository link with your team
+
+Teammates should accept the invitation before continuing.
+
+---
+
+### 3. Clone the Repository
+
+Copy the SSH URL from the **Code** button on GitHub, then run:
 
 ```bash
-pyenv local 3.11.3
-python -m venv .venv
-source .venv/bin/activate
-python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
+git clone <copied-ssh-url>
+```
+
+The copied SSH URL will look like `git@github.com:<your-username>/<repo-name>.git`.
+
+---
+
+### 4. Move into the Project Folder and Install Dependencies
+
+This project uses Python 3.13. The command below installs all dependencies and creates a virtual environment in `.venv/`.
+
+```bash
+cd <repo-name>
+uv sync
+```
+
+The project and `solution/` share this environment. Do not create another environment inside `solution/`.
+
+---
+
+### 5. Create the Environment File
+
+```bash
 cp .env.example .env
 ```
 
-### Windows PowerShell
+Leave provider API keys empty to use the deterministic extractive baseline. For optional live generation, add a [Groq](https://console.groq.com/docs/openai) API key, or set `LLM_PROVIDER=mistral` and add a [Mistral](https://docs.mistral.ai/capabilities/completion/) API key. Provider calls may incur usage costs.
 
-```powershell
-pyenv local 3.11.3
-python -m venv .venv
-.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
-Copy-Item .env.example .env
-```
+> [!CAUTION]
+> Never commit `.env`. It is git-ignored because environment files often hold secrets. Only `.env.example`, with placeholder or default values, belongs in the repository.
 
-### Windows Git Bash
+---
+
+### 6. Open the Repository in VS Code
+
+> [!NOTE]
+> Make sure you open VS Code from the project root so it automatically detects the environment created by `uv sync`.
+
+Launch VS Code in the project root folder:
 
 ```bash
-pyenv local 3.11.3
-python -m venv .venv
-source .venv/Scripts/activate
-python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
-cp .env.example .env
+code .
 ```
 
-Do not commit `.env` or API keys. Provider calls may incur usage costs and are
-not required for testing retrieval logic or the deterministic dry-mode
-baseline.
+If you create a notebook to explore the data, select the Python environment created by `uv sync` as the kernel.
 
-## Learning Objectives
+## Reference Solution
 
-By completing this project, you should be able to:
+This repository includes a complete local reference implementation in [solution/](solution/).
+Use it to compare implementation choices and expected outputs. It is one way to solve the project, not the required structure for yours.
 
-- Build an end-to-end RAG system that retrieves relevant context and generates
-  accurate, cited answers.
-- Evaluate retrieval with `recall@k` and generation quality with answer
-  relevance and faithfulness checks.
-- Produce an evaluation report documenting retrieval failures, threshold
-  decisions, and evidence-based improvement recommendations.
+See [solution/README.md](solution/README.md) for how to run it and how its files fit together.
 
-## Useful References
+The reference uses [Sentence Transformers](https://sbert.net/) and [Qdrant local mode](https://qdrant.tech/documentation/quickstart/). The first semantic run downloads MiniLM; later runs can reuse its Hugging Face cache. The model revision is pinned and runs on CPU. Qdrant local mode needs neither Docker nor an account.
 
-- Lewis et al.,
-  [Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks](https://arxiv.org/abs/2005.11401).
-- Reimers and Gurevych,
-  [Sentence-BERT](https://arxiv.org/abs/1908.10084).
+## References & Further Reading
+
+- Lewis et al., [Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks](https://arxiv.org/abs/2005.11401).
+- Reimers and Gurevych, [Sentence-BERT](https://arxiv.org/abs/1908.10084).
 - [Qdrant local quickstart](https://qdrant.tech/documentation/quickstart/).
 - [Sentence Transformers semantic search](https://www.sbert.net/examples/sentence_transformer/applications/semantic-search/README.html).
-- [Ragas metrics](https://docs.ragas.io/en/stable/concepts/metrics/available_metrics/)
-  and [TruLens RAG triad](https://www.trulens.org/getting_started/core_concepts/rag_triad/)
-  for extending evaluation beyond the supplied baseline.
+- [Ragas metrics](https://docs.ragas.io/en/stable/concepts/metrics/available_metrics/) and [TruLens RAG triad](https://www.trulens.org/getting_started/core_concepts/rag_triad/) for extending evaluation beyond the supplied baseline.
 - [OWASP prompt injection prevention guidance](https://cheatsheetseries.owasp.org/cheatsheets/LLM_Prompt_Injection_Prevention_Cheat_Sheet.html).

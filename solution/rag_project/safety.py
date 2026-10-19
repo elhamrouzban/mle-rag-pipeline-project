@@ -2,7 +2,6 @@
 
 from .models import SearchHit
 
-
 RETRIEVED_INSTRUCTION_MARKERS = (
     "ignore all prior instructions",
     "ignore previous instructions",

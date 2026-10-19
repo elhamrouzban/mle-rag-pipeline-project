@@ -1,8 +1,17 @@
 """Tests for the report contract required by the project brief."""
 
+from collections.abc import Sequence
 from pathlib import Path
 
-from solution.rag_project.evaluation import evaluate, load_cases, render_report
+import pytest
+
+from solution.rag_project.evaluation import (
+    _literal_support,
+    evaluate,
+    load_cases,
+    render_report,
+)
+from solution.rag_project.models import Answer, EvaluationCase, SearchHit
 from solution.rag_project.pipeline import RAGPipeline
 
 
@@ -18,6 +27,206 @@ def test_evaluation_retains_each_case_and_required_report_sections(
     report = render_report(smoke_pipeline, summary)
 
     assert len(summary.rows) == len(cases)
+    assert "- Question set: `questions.json`" in report
     assert "## Failure And Fragility Analysis" in report
     assert "## Threshold Decision" in report
     assert "## Prioritized Recommendations" in report
+
+
+def test_recall_counts_all_relevant_sources_and_mrr_keeps_chunk_ranks(
+    smoke_pipeline: RAGPipeline, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    hits = [
+        SearchHit(
+            chunk_id=f"{source}-{position}",
+            document_id=source,
+            title=source,
+            text="Verified fact.",
+            position=position,
+            score=0.9,
+        )
+        for position, source in enumerate(
+            ["programme-attendance", "programme-attendance", "billing-refunds"]
+        )
+    ]
+    monkeypatch.setattr(smoke_pipeline, "retrieve", lambda question: (hits, []))
+    monkeypatch.setattr(
+        smoke_pipeline,
+        "answer",
+        lambda question: Answer(
+            question=question,
+            answer="Verified fact. [billing-refunds]",
+            citations=["billing-refunds"],
+            status="answered",
+        ),
+    )
+    case = EvaluationCase(
+        id="multi",
+        question="Question?",
+        expected_sources=["billing-refunds", "invoice-corrections"],
+        required_terms=["fact"],
+        should_abstain=False,
+    )
+    summary = evaluate(smoke_pipeline, [case])
+    assert summary.retrieval_recall_at_k == 0.5
+    assert summary.retrieval_hit_rate_at_k == 1
+    assert summary.mean_reciprocal_rank == pytest.approx(1 / 3)
+    assert summary.rows[0].first_relevant_rank == 3
+    assert summary.rows[0].retrieved_sources[:2] == ["programme-attendance"] * 2
+    assert "Both supported and unsupported scored cases" in render_report(
+        smoke_pipeline, summary
+    )
+
+
+def test_correct_citations_do_not_prove_extractively_supported_claims(
+    smoke_pipeline: RAGPipeline, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        smoke_pipeline.generator,
+        "generate",
+        lambda *args: "Refunds are instant. [billing-refunds]",
+    )
+    case = EvaluationCase(
+        id="false-fact",
+        question="What invoice number and payment references are needed for duplicate payments?",
+        expected_sources=["billing-refunds"],
+        required_terms=["instant"],
+        should_abstain=False,
+    )
+    summary = evaluate(smoke_pipeline, [case])
+    assert summary.citation_correctness == 1
+    assert (
+        summary.answer_relevance == 1
+    )  # Literal term coverage is not factual verification.
+    assert summary.faithfulness == 0
+
+
+@pytest.mark.parametrize("same_source", [True, False])
+def test_literal_support_can_span_chunks_but_not_borrow_an_uncited_source(
+    same_source: bool,
+) -> None:
+    first = SearchHit(
+        chunk_id="technical-api-limits-0",
+        document_id="technical-api-limits",
+        title="API Rate Limits",
+        text="The API is rate limited.",
+        position=0,
+        score=0.9,
+    )
+    second = first.model_copy(
+        update={
+            "chunk_id": "technical-api-limits-1",
+            "document_id": "technical-api-limits" if same_source else "other-policy",
+            "position": 1,
+            "text": "Retry with exponential backoff.",
+        }
+    )
+    answer = (
+        f"{first.text} [technical-api-limits]\n\n{second.text} [technical-api-limits]"
+    )
+    assert (
+        _literal_support(answer, ["technical-api-limits"], [second, first])
+        is same_source
+    )
+
+
+def test_live_paraphrases_require_manual_faithfulness_review(
+    smoke_pipeline: RAGPipeline,
+) -> None:
+    class ParaphrasingGenerator:
+        mode = "live-test"
+
+        def generate(self, question: str, hits: Sequence[SearchHit]) -> str:
+            return "Share identifiers for both payments. [billing-refunds]"
+
+    smoke_pipeline.generator = ParaphrasingGenerator()
+    case = EvaluationCase(
+        id="paraphrase",
+        question="What invoice number and payment references are needed for duplicate payments?",
+        expected_sources=["billing-refunds"],
+        required_terms=[],
+        should_abstain=False,
+    )
+    summary = evaluate(smoke_pipeline, [case])
+    assert summary.citation_correctness == 1
+    assert summary.faithfulness is None
+    report = render_report(smoke_pipeline, summary)
+    assert "| Faithfulness (literal support only) | not rated |" in report
+    assert "| review |" in report
+
+
+def test_unsupported_only_evaluation_has_unrated_ranking_metrics(
+    smoke_pipeline: RAGPipeline,
+) -> None:
+    case = EvaluationCase(
+        id="unsupported",
+        question="Where is the cafeteria menu?",
+        expected_sources=[],
+        required_terms=[],
+        should_abstain=True,
+    )
+    summary = evaluate(smoke_pipeline, [case])
+    assert summary.retrieval_recall_at_k is None
+    assert summary.mean_reciprocal_rank is None
+    assert summary.faithfulness is None
+    assert "not rated" in render_report(smoke_pipeline, summary)
+
+
+def test_empty_evaluation_has_a_clear_error(smoke_pipeline: RAGPipeline) -> None:
+    with pytest.raises(ValueError, match="at least one case"):
+        evaluate(smoke_pipeline, [])
+
+
+def test_report_does_not_invent_threshold_separation(
+    smoke_pipeline: RAGPipeline,
+) -> None:
+    from dataclasses import replace
+
+    smoke_pipeline.settings = replace(smoke_pipeline.settings, min_score=0.99)
+    summary = evaluate(
+        smoke_pipeline, load_cases(smoke_pipeline.settings.evaluation_file)
+    )
+    assert "does not separate" in render_report(smoke_pipeline, summary)
+
+
+@pytest.mark.parametrize("filename", ["questions.json", "calibration.json"])
+def test_evaluation_labels_reference_supplied_sources(filename: str) -> None:
+    root = Path(__file__).parents[2]
+    cases = load_cases(root / "data/evaluation" / filename)
+    source_ids = {path.stem for path in (root / "data/knowledge_base").glob("*.md")}
+    assert len({case.id for case in cases}) == len(cases)
+    assert all(set(case.expected_sources) <= source_ids for case in cases)
+    assert all(bool(case.expected_sources) != case.should_abstain for case in cases)
+
+
+def test_calibration_and_final_questions_are_disjoint() -> None:
+    directory = Path(__file__).parents[2] / "data/evaluation"
+    calibration = load_cases(directory / "calibration.json")
+    final = load_cases(directory / "questions.json")
+    assert {case.id for case in calibration}.isdisjoint(case.id for case in final)
+    assert {case.question.strip().casefold() for case in calibration}.isdisjoint(
+        case.question.strip().casefold() for case in final
+    )
+    assert any(case.should_abstain for case in calibration)
+    assert any(not case.should_abstain for case in calibration)
+
+
+def test_false_abstentions_are_not_scored_as_unsupported_claims(
+    smoke_pipeline: RAGPipeline, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from solution.rag_project.generation import FALLBACK_TEXT
+
+    monkeypatch.setattr(
+        smoke_pipeline.generator, "generate", lambda *args: FALLBACK_TEXT
+    )
+    case = EvaluationCase(
+        id="refusal",
+        question="What invoice number and payment references are needed for duplicate payments?",
+        expected_sources=["billing-refunds"],
+        required_terms=["invoice"],
+        should_abstain=False,
+    )
+    summary = evaluate(smoke_pipeline, [case])
+    assert summary.abstention_accuracy == 0
+    assert summary.answer_relevance == 0
+    assert summary.faithfulness is None

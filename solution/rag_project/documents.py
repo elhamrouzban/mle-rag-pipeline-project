@@ -12,8 +12,12 @@ def load_documents(source_dir: Path) -> list[Document]:
     for path in sorted(source_dir.glob("*.md")):
         raw_text = path.read_text(encoding="utf-8").strip()
         lines = raw_text.splitlines()
+        if not lines or not lines[0].startswith("# "):
+            raise ValueError(f"Expected a Markdown title in {path}")
         title = lines[0].removeprefix("# ").strip()
         body = "\n".join(lines[1:]).strip()
+        if not title or not body:
+            raise ValueError(f"Expected a nonempty title and body in {path}")
         documents.append(
             Document(document_id=path.stem, title=title, text=body, path=path)
         )
@@ -33,7 +37,7 @@ def _window_text(text: str, max_words: int, overlap_words: int) -> list[str]:
         raise ValueError("overlap_words must be smaller than max_words")
     return [
         " ".join(words[start : start + max_words])
-        for start in range(0, len(words), step)
+        for start in range(0, max(len(words) - overlap_words, 1), step)
         if words[start : start + max_words]
     ]
 
@@ -43,6 +47,10 @@ def chunk_documents(
 ) -> list[Chunk]:
     """Create citable chunks while keeping short policy paragraphs intact."""
 
+    if not isinstance(max_words, int) or not isinstance(overlap_words, int):
+        raise TypeError("Chunk size and overlap must be integer word counts.")
+    if max_words <= 0 or not 0 <= overlap_words < max_words:
+        raise ValueError("Use max_words > 0 and 0 <= overlap_words < max_words.")
     chunks: list[Chunk] = []
     for document in documents:
         paragraphs = [

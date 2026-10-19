@@ -20,22 +20,7 @@ The default implementation uses:
 - deterministic extractive generation when no API key is configured, allowing
   the complete evaluation workflow to run without network generation cost.
 
-## Read The Solution In This Order
-
-1. [documents.py](rag_project/documents.py) loads Markdown sources and
-   produces citable paragraph-aware chunks.
-2. [embeddings.py](rag_project/embeddings.py) creates dense vectors for the
-   default pipeline and exposes a fast deterministic smoke-test encoder.
-3. [store.py](rag_project/store.py) rebuilds and queries a local Qdrant
-   collection while preserving chunk metadata.
-4. [safety.py](rag_project/safety.py) removes retrieved redirect
-   instructions before they enter answer context.
-5. [generation.py](rag_project/generation.py) generates or extracts an
-   answer and verifies citation IDs.
-6. [pipeline.py](rag_project/pipeline.py) assembles the user-facing answer
-   path with threshold-based abstention.
-7. [evaluation.py](rag_project/evaluation.py) computes metrics and writes
-   the report required by the assignment.
+## What the solution does
 
 ```mermaid
 flowchart LR
@@ -50,116 +35,73 @@ flowchart LR
     H --> I["Evaluation report"]
 ```
 
-## Folder Layout
+## Project structure
 
-```text
-solution/
-|-- reports/
-|   `-- reference_evaluation.md
-|-- rag_project/
-|   |-- cli.py
-|   |-- config.py
-|   |-- documents.py
-|   |-- embeddings.py
-|   |-- evaluation.py
-|   |-- generation.py
-|   |-- models.py
-|   |-- pipeline.py
-|   |-- safety.py
-|   `-- store.py
-|-- tests/
-`-- README.md
-```
+| File | Description |
+| --- | --- |
+| [rag_project/cli.py](rag_project/cli.py) | Exposes the `index`, `ask`, and `evaluate` commands. |
+| [rag_project/config.py](rag_project/config.py) | Loads environment settings and resolves project paths. |
+| [rag_project/models.py](rag_project/models.py) | Defines document, chunk, answer, and evaluation contracts. |
+| [rag_project/documents.py](rag_project/documents.py) | Loads Markdown sources and produces citable paragraph-aware chunks. |
+| [rag_project/embeddings.py](rag_project/embeddings.py) | Creates dense vectors and exposes a deterministic smoke-test encoder. |
+| [rag_project/store.py](rag_project/store.py) | Rebuilds and queries a local Qdrant collection while preserving chunk metadata. |
+| [rag_project/safety.py](rag_project/safety.py) | Removes retrieved redirect instructions before they enter answer context. |
+| [rag_project/generation.py](rag_project/generation.py) | Generates or extracts an answer and verifies citation IDs. |
+| [rag_project/pipeline.py](rag_project/pipeline.py) | Assembles the answer path with threshold-based abstention. |
+| [rag_project/evaluation.py](rag_project/evaluation.py) | Computes metrics and writes the required report. |
+| [tests/](tests/) | Covers configuration, chunks, retrieval, generation, evaluation, and CLI behavior. |
+| [reports/reference_evaluation.md](reports/reference_evaluation.md) | Records results from the supplied corpus and labeled questions. |
 
-The input documents, environment variables, and dependencies remain at the
-project root, so there is one setup path and the reference solution is
-evaluated on the exact artifacts provided to participants.
+## Run the reference solution
 
-## Create The Environment
+Run these commands from the project root, after following the Setup section in the [main README](../README.md#setup).
 
-Run these commands from the repository root so the shared input data and the
-reference implementation are available through one consistent project path.
+The whole repository shares a single environment defined by the [pyproject.toml](../pyproject.toml) in the project root. `uv run` uses the exact versions locked in [uv.lock](../uv.lock) and installs them on first use, so there is no additional virtual environment to create or activate.
 
-### macOS
-
-```bash
-pyenv local 3.11.3
-python -m venv .venv
-source .venv/bin/activate
-python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
-cp .env.example .env
-```
-
-### Windows PowerShell
-
-```powershell
-pyenv local 3.11.3
-python -m venv .venv
-.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
-Copy-Item .env.example .env
-```
-
-### Windows Git Bash
-
-```bash
-pyenv local 3.11.3
-python -m venv .venv
-source .venv/Scripts/activate
-python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
-cp .env.example .env
-```
-
-The first default run downloads the configured Sentence Transformers model.
+The first default run downloads the pinned MiniLM model and runs it on CPU.
+For another model, set `EMBEDDING_MODEL` and its `EMBEDDING_REVISION` in `.env`.
 Leave provider API keys empty to run evaluation in deterministic dry mode.
 
-## Run The Reference Pipeline
+Each command builds its own index from the supplied documents. There is no
+separate indexing step to run first.
 
-All commands below run from the repository root with the virtual environment
-active. The `solution.rag_project` module keeps the reference code separate
-from the participant-facing project area.
-
-### 1. Build The Index
+### 1. Ask A Supported Question
 
 ```bash
-python -m solution.rag_project index
-```
-
-This loads the source documents, chunks them, embeds each chunk, and creates a
-Qdrant local collection in memory for the command.
-
-To inspect a persistent local collection across commands, set
-`VECTOR_STORAGE_PATH=storage/qdrant` in `.env`. The generated `storage/`
-directory is ignored by Git; the Markdown sources remain the reproducible
-input used to rebuild the index.
-
-### 2. Ask A Supported Question
-
-```bash
-python -m solution.rag_project ask \
+uv run python -m solution.rag_project ask \
   "What should I provide after a duplicate payment?"
 ```
 
 Expected behavior: the output status is `answered` and the answer cites
 `billing-refunds`.
 
-### 3. Ask An Unsupported Question
+### 2. Ask An Unsupported Question
 
 ```bash
-python -m solution.rag_project ask \
+uv run python -m solution.rag_project ask \
   "Where can I find the cafeteria menu?"
 ```
 
 Expected behavior: low evidence triggers `abstained` rather than an invented
 answer.
 
-### 4. Generate The Evaluation Report
+### 3. Inspect The Calibration Cases
 
 ```bash
-python -m solution.rag_project evaluate
+uv run python -m solution.rag_project evaluate \
+  --cases data/evaluation/calibration.json
+```
+
+This writes `storage/calibration_evaluation.md` and its JSON trace without
+overwriting the reference report. Use these six cases to inspect false answers
+and false abstentions when choosing `MIN_SCORE`. The extractive baseline may
+still fail on related policies; inspect its answers, not just their citations.
+Freeze your choices before the final evaluation; do not retune on its labels.
+
+### 4. Generate The Final Evaluation Report
+
+```bash
+uv run python -m solution.rag_project evaluate
 ```
 
 This writes [reports/reference_evaluation.md](reports/reference_evaluation.md)
@@ -170,12 +112,24 @@ readable reference artifact.
 ### 5. Run Tests
 
 ```bash
-python -m pytest solution/tests
+uv run pytest solution/tests
 ```
 
 Tests use the explicitly labeled hash smoke encoder so they stay fast and do
 not download a model. Final report metrics come from the default dense
 embedding model, not from that smoke substitute.
+
+### Optional: Inspect The Index
+
+```bash
+uv run python -m solution.rag_project index
+```
+
+This diagnostic prints the chunk count and embedding model. To inspect a local
+collection on disk, set `VECTOR_STORAGE_PATH=storage/qdrant` in `.env`.
+Every command still rebuilds it; this is not incremental indexing. Generated
+`storage/` files are ignored by Git, and only one process may open a given local
+storage path at a time.
 
 ## Optional Live Generation
 
@@ -184,7 +138,7 @@ validation deterministically. To inspect model-generated answer variation:
 
 1. Add a provider API key to `.env`.
 2. Leave `LLM_PROVIDER=groq`, or set `LLM_PROVIDER=mistral`.
-3. Re-run `python -m solution.rag_project evaluate`.
+3. Re-run `uv run python -m solution.rag_project evaluate`.
 
 Keep API keys out of version control. Provider usage may be billed or rate
 limited. A live-generation report should be reviewed separately because model
@@ -210,13 +164,33 @@ safety question.
 A prompt requests citations, but a generated string is still untrusted output.
 The pipeline checks that at least one citation is present and that every cited
 ID appeared in retrieved evidence; otherwise it returns an abstention outcome.
+This verifies source references, not the truth of the answer's claims.
+
+The extractive baseline requires shared query terms plus a matching topic,
+phrase, or numeric identifier. It returns the accepted passages from the selected
+source in document order, so instructions are not lost behind a definition.
+This lexical guard is not a semantic answerability judge and can still make
+mistakes. The live prompt also requires the same subject and conditions; that
+instruction is not a guarantee either.
+
+The small injection filter detects the supplied attack patterns, not every
+possible manipulation. It can also reject legitimate quotations of those
+patterns; broader safety and access-control testing remains necessary.
 
 ### What Does The Report Measure?
 
-- `recall@k` and MRR describe retrieval of labeled supporting documents.
+- `recall@k` averages the fraction of relevant source documents retrieved;
+  `HitRate@k` only checks whether at least one appears. They can differ when
+  several sources are labeled relevant.
+- MRR uses the first relevant chunk's rank. Several chunks from one source
+  still occupy several context slots. Ranking metrics use safety-filtered
+  chunks before applying the evidence threshold.
 - Answer relevance is a transparent labeled-key-fact coverage rubric.
-- Faithfulness requires supported answers to cite only expected retrieved
-  sources and unsupported queries to abstain.
+- Citation correctness checks expected source IDs against accepted evidence.
+- Faithfulness checks literal support across retrieved chunks of the cited
+  source, not semantic entailment. Abstentions are excluded. Nonliteral live answers remain unrated
+  and require independent review; the aggregate is also unrated if any answer
+  is unreviewed.
 - Decision accuracy measures whether the pipeline answered supported questions
   and abstained on unsupported questions.
 
