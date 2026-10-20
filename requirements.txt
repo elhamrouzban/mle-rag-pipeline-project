@@ -1,9 +1,0 @@
-click==8.3.0
-numpy==2.2.6
-openai==2.38.0
-pydantic==2.13.4
-python-dotenv==1.2.2
-qdrant-client==1.18.0
-sentence-transformers==5.5.1
-pytest==9.0.3
-

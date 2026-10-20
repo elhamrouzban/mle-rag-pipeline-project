@@ -3,6 +3,7 @@
 from pathlib import Path
 from uuid import NAMESPACE_URL, uuid5
 
+import numpy as np
 from qdrant_client import QdrantClient, models
 
 from .embeddings import VectorMatrix
@@ -25,14 +26,13 @@ class VectorStore:
     def replace(self, chunks: list[Chunk], vectors: VectorMatrix) -> None:
         """Rebuild the collection so source changes cannot leave stale chunks."""
 
-        if self.client.collection_exists(self.collection_name):
-            self.client.delete_collection(self.collection_name)
-        self.client.create_collection(
-            collection_name=self.collection_name,
-            vectors_config=models.VectorParams(
-                size=self.dimension, distance=models.Distance.COSINE
-            ),
-        )
+        # Reject invalid rebuilds before deleting an existing persistent index.
+        if not chunks or vectors.shape != (len(chunks), self.dimension):
+            raise ValueError("Provide one correctly sized vector per nonempty chunk.")
+        if not np.isfinite(vectors).all():
+            raise ValueError("Embedding vectors must contain only finite values.")
+        if len({chunk.chunk_id for chunk in chunks}) != len(chunks):
+            raise ValueError("Chunk IDs must be unique.")
         points = [
             models.PointStruct(
                 id=str(uuid5(NAMESPACE_URL, chunk.chunk_id)),
@@ -41,7 +41,20 @@ class VectorStore:
             )
             for chunk, vector in zip(chunks, vectors, strict=True)
         ]
+        if self.client.collection_exists(self.collection_name):
+            self.client.delete_collection(self.collection_name)
+        self.client.create_collection(
+            collection_name=self.collection_name,
+            vectors_config=models.VectorParams(
+                size=self.dimension, distance=models.Distance.COSINE
+            ),
+        )
         self.client.upsert(collection_name=self.collection_name, points=points)
+
+    def close(self) -> None:
+        """Release the local storage lock before another pipeline opens it."""
+
+        self.client.close()
 
     def search(self, query_vector: list[float], limit: int) -> list[SearchHit]:
         """Return scored chunks reconstructed from Qdrant payload metadata."""
