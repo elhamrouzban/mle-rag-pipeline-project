@@ -31,6 +31,8 @@ def test_cli_commands_close_persistent_storage(
     )
     assert result.exit_code == 0, result.output
     assert (tmp_path / "report.json").is_file()
+    trace = json.loads((tmp_path / "report.json").read_text())
+    assert all("abstention_reason" in row for row in trace["rows"])
 
 
 @pytest.mark.parametrize("use_calibration", [False, True])
@@ -111,6 +113,7 @@ def test_provider_uses_the_configured_endpoint_and_bounded_requests(
             "What invoice number and payment references are needed for duplicate payments?"
         )
         assert result.status == ("answered" if content else "abstained")
+        assert result.abstention_reason == (None if content else "generator_fallback")
     assert str(requests[0].url) == provider.base_url + "/chat/completions"
     body = json.loads(requests[0].content)
     assert body["model"] == provider.model

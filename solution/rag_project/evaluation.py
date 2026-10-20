@@ -112,6 +112,7 @@ def evaluate(pipeline: RAGPipeline, cases: list[EvaluationCase]) -> EvaluationSu
                 first_relevant_rank=first_rank,
                 top_score=hits[0].score if hits else None,
                 status=final_answer.status,
+                abstention_reason=final_answer.abstention_reason,
                 answer=final_answer.answer,
                 citations=final_answer.citations,
                 safety_events=final_answer.safety_events,
@@ -307,9 +308,12 @@ def render_report(pipeline: RAGPipeline, summary: EvaluationSummary) -> str:
             if row.citation_correct
             else "no"
         )
+        status_label = row.status
+        if row.abstention_reason:
+            status_label += f" ({row.abstention_reason})"
         lines.append(
             f"| {row.id} | {_format_sources(row.expected_sources)} | "
-            f"{_format_sources(row.retrieved_sources)} | {row.status} | "
+            f"{_format_sources(row.retrieved_sources)} | {status_label} | "
             f"{_format_relevance(row.relevance)} | {citation_label} | "
             f"{support_label} | "
             f"{_format_sources(row.safety_events)} |"
@@ -340,9 +344,11 @@ def render_report(pipeline: RAGPipeline, summary: EvaluationSummary) -> str:
             "",
             (
                 f"The reference pipeline uses `min_score={settings.min_score:.2f}`. "
-                f"{threshold_note} These observations describe only this question "
-                "set. Select settings with `calibration.json`, then freeze them "
-                "before running the final `questions.json` evaluation."
+                f"{threshold_note} These are diagnostics for this question set, "
+                "not evidence used to select settings. Calibrate the threshold "
+                "together with the generator's abstention rule on `calibration.json`, "
+                "then freeze both before the final `questions.json` evaluation. "
+                "See `solution/README.md` for the default reference calibration rationale."
             ),
             "",
             "## Prioritized Recommendations",

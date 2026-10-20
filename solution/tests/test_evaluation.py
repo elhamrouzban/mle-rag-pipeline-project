@@ -11,6 +11,7 @@ from solution.rag_project.evaluation import (
     load_cases,
     render_report,
 )
+from solution.rag_project.generation import FALLBACK_TEXT
 from solution.rag_project.models import EvaluationCase, SearchHit
 from solution.rag_project.pipeline import RAGPipeline
 
@@ -181,7 +182,39 @@ def test_report_does_not_invent_threshold_separation(
     summary = evaluate(
         smoke_pipeline, load_cases(smoke_pipeline.settings.evaluation_file)
     )
-    assert "does not separate" in render_report(smoke_pipeline, summary)
+    report = render_report(smoke_pipeline, summary)
+    assert "does not separate" in report
+    assert "not evidence used to select settings" in report
+    assert "together with the generator's abstention rule" in report
+
+
+@pytest.mark.parametrize(
+    "score,reason", [(0.1, "no_accepted_evidence"), (0.9, "generator_fallback")]
+)
+def test_evaluation_exposes_the_abstention_stage(
+    smoke_pipeline: RAGPipeline,
+    monkeypatch: pytest.MonkeyPatch,
+    score: float,
+    reason: str,
+) -> None:
+    hits, _ = smoke_pipeline.retrieve("duplicate payments invoice")
+    hit = hits[0].model_copy(update={"score": score})
+    monkeypatch.setattr(smoke_pipeline, "retrieve", lambda question: ([hit], []))
+    monkeypatch.setattr(
+        smoke_pipeline.generator, "generate", lambda *args: FALLBACK_TEXT
+    )
+    case = EvaluationCase(
+        id="unsupported",
+        question="Which unsupported service is available?",
+        expected_sources=[],
+        required_terms=[],
+        should_abstain=True,
+    )
+    summary = evaluate(smoke_pipeline, [case])
+    assert summary.decision_accuracy == 1
+    assert summary.rows[0].abstention_reason == reason
+    assert summary.model_dump()["rows"][0]["abstention_reason"] == reason
+    assert f"abstained ({reason})" in render_report(smoke_pipeline, summary)
 
 
 @pytest.mark.parametrize("filename", ["questions.json", "calibration.json"])
@@ -209,8 +242,6 @@ def test_calibration_and_final_questions_are_disjoint() -> None:
 def test_false_abstentions_are_not_scored_as_unsupported_claims(
     smoke_pipeline: RAGPipeline, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from solution.rag_project.generation import FALLBACK_TEXT
-
     monkeypatch.setattr(
         smoke_pipeline.generator, "generate", lambda *args: FALLBACK_TEXT
     )
@@ -230,8 +261,6 @@ def test_false_abstentions_are_not_scored_as_unsupported_claims(
 def test_answer_metrics_score_supported_questions_only(
     smoke_pipeline: RAGPipeline, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from solution.rag_project.generation import FALLBACK_TEXT
-
     def generate(question: str, hits: Sequence[SearchHit]) -> str:
         if "duplicate" in question:
             return "Send the invoice number. [billing-refunds]"
@@ -264,17 +293,24 @@ def test_answer_metrics_score_supported_questions_only(
     assert "| unsupported | - |" in render_report(smoke_pipeline, summary)
 
 
-def test_evaluation_retrieves_once_per_answered_question(
+def test_evaluation_retrieves_and_filters_once_per_answered_question(
     smoke_pipeline: RAGPipeline, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     calls: list[str] = []
+    evidence_calls: list[list[SearchHit]] = []
     retrieve = smoke_pipeline.retrieve
+    accepted_evidence = smoke_pipeline.accepted_evidence
 
     def counting_retrieve(question: str) -> tuple[list[SearchHit], list[str]]:
         calls.append(question)
         return retrieve(question)
 
+    def counting_evidence(hits: list[SearchHit]) -> list[SearchHit]:
+        evidence_calls.append(hits)
+        return accepted_evidence(hits)
+
     monkeypatch.setattr(smoke_pipeline, "retrieve", counting_retrieve)
+    monkeypatch.setattr(smoke_pipeline, "accepted_evidence", counting_evidence)
     case = EvaluationCase(
         id="once",
         question="What invoice number and payment references are needed for duplicate payments?",
@@ -284,6 +320,7 @@ def test_evaluation_retrieves_once_per_answered_question(
     )
     evaluate(smoke_pipeline, [case])
     assert calls == [case.question]
+    assert len(evidence_calls) == 1
 
 
 def test_blocked_questions_keep_ranking_metrics(smoke_pipeline: RAGPipeline) -> None:

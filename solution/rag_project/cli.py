@@ -113,7 +113,3 @@ def evaluate(pipeline: RAGPipeline, cases: Path | None, output: Path | None) -> 
         f"faithfulness={faithfulness} "
         f"decision_accuracy={summary.decision_accuracy:.3f}"
     )
-
-
-if __name__ == "__main__":
-    main()

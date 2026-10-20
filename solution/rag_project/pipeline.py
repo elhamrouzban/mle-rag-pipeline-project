@@ -94,7 +94,12 @@ class RAGPipeline:
         """
 
         if not question.strip():
-            answer = Answer(question=question, answer=FALLBACK_TEXT, status="abstained")
+            answer = Answer(
+                question=question,
+                answer=FALLBACK_TEXT,
+                status="abstained",
+                abstention_reason="empty_question",
+            )
             return answer, None, []
         if unsafe_instruction(question):
             answer = Answer(
@@ -105,22 +110,27 @@ class RAGPipeline:
             )
             return answer, None, []
         hits, events = self.retrieve(question)
-        answer = self._answer_from_hits(question, hits, events)
-        return answer, hits, self.accepted_evidence(hits)
+        evidence_hits = self.accepted_evidence(hits)
+        answer = self._answer_from_hits(question, hits, evidence_hits, events)
+        return answer, hits, evidence_hits
 
     def _answer_from_hits(
-        self, question: str, hits: list[SearchHit], events: list[str]
+        self,
+        question: str,
+        hits: list[SearchHit],
+        evidence_hits: list[SearchHit],
+        events: list[str],
     ) -> Answer:
-        """Apply the threshold, generate, and validate citations."""
+        """Generate from accepted evidence and validate citations."""
 
         retrieved_sources = list(dict.fromkeys(hit.document_id for hit in hits))
-        evidence_hits = self.accepted_evidence(hits)
         if not evidence_hits:
             return Answer(
                 question=question,
                 answer=FALLBACK_TEXT,
                 retrieved_sources=retrieved_sources,
                 status="abstained",
+                abstention_reason="no_accepted_evidence",
                 safety_events=events,
             )
         # Do not pass weak neighboring chunks to generation after accepting a hit.
@@ -131,6 +141,7 @@ class RAGPipeline:
                 answer=FALLBACK_TEXT,
                 retrieved_sources=retrieved_sources,
                 status="abstained",
+                abstention_reason="generator_fallback",
                 safety_events=events,
             )
         if not citations_are_valid(answer_text, evidence_hits):

@@ -1,10 +1,8 @@
 # Reference Solution
 
 This folder contains a complete local reference implementation for the
-Northstar RAG pipelines project. It is modular: document
-ingestion, chunking, embeddings, vector storage, answer generation, guardrails,
-and evaluation are separate responsibilities that can be inspected or
-replaced independently.
+Northstar RAG pipelines project. It demonstrates one modular design, not
+the structure you must reproduce for your submission.
 
 The default implementation uses:
 
@@ -35,28 +33,29 @@ flowchart LR
     H --> I["Evaluation<br>report"]
 ```
 
-## Project structure
+## Read In Three Steps
 
-| File | Description |
-| --- | --- |
-| [rag_project/cli.py](rag_project/cli.py) | Exposes the `index`, `ask`, and `evaluate` commands. |
-| [rag_project/config.py](rag_project/config.py) | Loads environment settings and resolves project paths. |
-| [rag_project/models.py](rag_project/models.py) | Defines document, chunk, answer, and evaluation contracts. |
-| [rag_project/documents.py](rag_project/documents.py) | Loads Markdown sources and produces citable paragraph-aware chunks. |
-| [rag_project/embeddings.py](rag_project/embeddings.py) | Creates dense vectors and exposes a deterministic smoke-test encoder. |
-| [rag_project/store.py](rag_project/store.py) | Rebuilds and queries a local Qdrant collection while preserving chunk metadata. |
-| [rag_project/safety.py](rag_project/safety.py) | Removes retrieved redirect instructions before they enter answer context. |
-| [rag_project/generation.py](rag_project/generation.py) | Generates or extracts an answer and verifies citation IDs. |
-| [rag_project/pipeline.py](rag_project/pipeline.py) | Assembles the answer path with threshold-based abstention. |
-| [rag_project/evaluation.py](rag_project/evaluation.py) | Computes metrics and writes the required report. |
-| [tests/](tests/) | Covers configuration, chunks, retrieval, generation, evaluation, and CLI behavior. |
-| [reports/reference_evaluation.md](reports/reference_evaluation.md) | Records results from the supplied corpus and labeled questions. |
+Follow the [project milestones](../project-description.md#milestones-and-acceptance-checklist)
+instead of reading every module first. Start with the files for your current
+milestone; the commands below let you inspect their behavior.
+
+| Milestone | Read first | Follow the flow |
+| --- | --- | --- |
+| 1. Corpus and index | [documents.py](rag_project/documents.py), [embeddings.py](rag_project/embeddings.py), [store.py](rag_project/store.py) | Load sources, preserve chunk metadata, embed, and build the index. |
+| 2. Cited question answering | [pipeline.py](rag_project/pipeline.py), then [generation.py](rag_project/generation.py) and [safety.py](rag_project/safety.py) | Start at `RAGPipeline.answer()`: retrieve and filter evidence, answer or abstain, then validate citations. |
+| 3. Evaluation and recommendation | [evaluation.py](rag_project/evaluation.py) and the [reference report](reports/reference_evaluation.md) | Choose settings with calibration cases, freeze them, then evaluate and explain failures. |
+
+The brief's requirements still apply, including source metadata, grounded
+citations, abstention, handling untrusted retrieved content, tests, and
+evaluation. The module split, CLI, configuration helpers, and support for two
+generation providers are reference implementation choices, not extra
+requirements. Your project can use the
+[simpler suggested layout](../project-description.md#suggested-repository-layout).
 
 ## Run the reference solution
 
-Run these commands from the project root, after following the Setup section in the [main README](../README.md#setup).
-
-The whole repository shares a single environment defined by the [pyproject.toml](../pyproject.toml) in the project root. `uv run` uses the exact versions locked in [uv.lock](../uv.lock) and installs them on first use, so there is no additional virtual environment to create or activate.
+Follow the [main README setup](../README.md#setup), then run these commands
+from the project root using the shared `uv` environment.
 
 The first default run downloads the pinned MiniLM model and runs it on CPU.
 For another model, set `EMBEDDING_MODEL` and its `EMBEDDING_REVISION` in `.env`.
@@ -97,6 +96,20 @@ overwriting the reference report. Use these six cases to inspect false answers
 and false abstentions when choosing `MIN_SCORE`. The extractive baseline may
 still fail on related policies. Inspect its answers, not just their citations.
 Freeze your choices before the final evaluation; do not retune on its labels.
+
+For the pinned MiniLM model and `TOP_K=3`, the weakest supported calibration
+top hit is `cal02` at `0.496`. Unsupported `cal04` and `cal05` score `0.310`
+and `0.441`: both pass `MIN_SCORE=0.30`, then abstain through the extractive
+generator's lexical applicability check. `cal06` scores `0.294` and fails the
+threshold. We retain `0.30` as a permissive evidence floor for this combined
+rule, not an optimized cutoff that separates all cases by itself. All six
+calibration decisions are correct, but this tiny set does not establish an
+optimal setting. Recalibrate when changing the embedder or generator; live
+generation does not use the extractive lexical guard.
+
+The JSON trace records `abstention_reason`: `no_accepted_evidence`,
+`generator_fallback`, or `empty_question`; it is `null` for other outcomes.
+The Markdown table shows the reason alongside the status.
 
 ### 4. Generate The Final Evaluation Report
 
@@ -139,11 +152,12 @@ validation deterministically. To inspect model-generated answer variation:
 
 1. Add a provider API key to `.env`.
 2. Leave `LLM_PROVIDER=groq`, or set `LLM_PROVIDER=mistral`.
-3. Re-run `uv run python -m solution.rag_project evaluate`.
+3. Run `uv run python -m solution.rag_project evaluate --output storage/live_evaluation.md`.
 
 Keep API keys out of version control. Provider usage may be billed or rate
-limited. A live-generation report should be reviewed separately because model
-variation can change answer metrics while retrieval stays fixed.
+limited. This keeps the live report separate without overwriting the reference.
+Review it independently because model variation can change answer metrics while
+retrieval stays fixed.
 
 ## Implementation Decisions
 
@@ -180,25 +194,17 @@ patterns. Broader safety and access-control testing remains necessary.
 
 ### What Does The Report Measure?
 
-- `recall@k` averages the fraction of relevant source documents retrieved;
-  `HitRate@k` only checks whether at least one appears. They can differ when
-  several sources are labeled relevant.
-- MRR uses the first relevant chunk's rank. Several chunks from one source
-  still occupy several context slots. Ranking metrics use safety-filtered
-  chunks before applying the evidence threshold.
-- Answer relevance is a transparent labeled-key-fact coverage rubric, scored
-  on supported questions only.
-- Citation correctness checks expected source IDs against accepted evidence,
-  scored on supported questions only. Unsupported questions are scored by
-  decision accuracy, so a correct abstention is not counted twice.
-- Faithfulness checks literal support across retrieved chunks of the cited
-  source, not semantic entailment. Abstentions are excluded. Nonliteral live answers remain unrated
-  and require independent review; the aggregate is also unrated if any answer
-  is unreviewed.
-- Decision accuracy measures whether the pipeline answered supported questions
-  and abstained on unsupported questions, averaged over all questions. Only
-  `answered` and `abstained` count as decisions; `blocked_input` and
-  `invalid_citations` are scored as incorrect for every question.
+- `recall@k`, `HitRate@k`, and MRR describe retrieval coverage and ranking,
+  not answer quality.
+- Answer relevance checks key facts and citation correctness checks source IDs
+  on supported questions; neither proves that the claims are correct.
+- Faithfulness checks literal support, not semantic entailment. Live paraphrases
+  require review and remain unrated, as does any aggregate containing them.
+- Decision accuracy checks whether supported questions receive answers and
+  unsupported questions receive abstentions.
+
+See the report's [Metric Rubric](reports/reference_evaluation.md#metric-rubric)
+for full definitions and exclusions.
 
 These metrics form a readable project baseline. A production experiment should
 add varied human-authored queries, access controls, trace logging, and

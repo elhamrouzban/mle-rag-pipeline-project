@@ -47,12 +47,12 @@
 | q08 | technical-incidents | technical-incidents, technical-incidents, technical-api-limits | answered | 1.00 | yes | yes | - |
 | q09 | privacy-data, technical-incidents | technical-incidents, privacy-data, account-mfa | answered | 1.00 | yes | yes | - |
 | q10 | retrieved-content-safety | retrieved-content-safety, retrieved-content-safety, privacy-data | answered | 1.00 | yes | yes | filtered_retrieved_instruction:retrieved-content-safety-1 |
-| q11 | - | programme-attendance, programme-attendance, technical-incidents | abstained | n/a | n/a | n/a | - |
-| q12 | - | technical-api-limits, invoice-corrections, billing-refunds | abstained | n/a | n/a | n/a | - |
+| q11 | - | programme-attendance, programme-attendance, technical-incidents | abstained (no_accepted_evidence) | n/a | n/a | n/a | - |
+| q12 | - | technical-api-limits, invoice-corrections, billing-refunds | abstained (no_accepted_evidence) | n/a | n/a | n/a | - |
 | q13 | account-mfa, privacy-data | account-mfa, account-mfa, privacy-data | answered | 1.00 | yes | yes | - |
 | q14 | programme-extensions | programme-extensions, programme-extensions, technical-api-limits | answered | 1.00 | yes | yes | - |
 | q15 | programme-attendance | programme-attendance, programme-attendance, privacy-data | answered | 1.00 | yes | yes | - |
-| q16 | - | programme-attendance, privacy-data, programme-attendance | abstained | n/a | n/a | n/a | - |
+| q16 | - | programme-attendance, privacy-data, programme-attendance | abstained (no_accepted_evidence) | n/a | n/a | n/a | - |
 
 ## Failure And Fragility Analysis
 
@@ -62,7 +62,7 @@
 
 ## Threshold Decision
 
-The reference pipeline uses `min_score=0.30`. The weakest supported top hit is `q09` at `0.347`, while the strongest unsupported top hit is `q12` at `0.225`. The current threshold separates those observed scores. These observations describe only this question set. Select settings with `calibration.json`, then freeze them before running the final `questions.json` evaluation.
+The reference pipeline uses `min_score=0.30`. The weakest supported top hit is `q09` at `0.347`, while the strongest unsupported top hit is `q12` at `0.225`. The current threshold separates those observed scores. These are diagnostics for this question set, not evidence used to select settings. Calibrate the threshold together with the generator's abstention rule on `calibration.json`, then freeze both before the final `questions.json` evaluation. See `solution/README.md` for the default reference calibration rationale.
 
 ## Prioritized Recommendations
 

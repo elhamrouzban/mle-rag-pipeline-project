@@ -38,6 +38,7 @@ class Answer(BaseModel):
     citations: list[str] = Field(default_factory=list)
     retrieved_sources: list[str] = Field(default_factory=list)
     status: str
+    abstention_reason: str | None = None
     safety_events: list[str] = Field(default_factory=list)
 
 
@@ -62,6 +63,7 @@ class EvaluationRow(BaseModel):
     first_relevant_rank: int | None
     top_score: float | None
     status: str
+    abstention_reason: str | None = None
     answer: str
     citations: list[str]
     safety_events: list[str]
