@@ -89,7 +89,7 @@ The copied SSH URL will look like `git@github.com:<your-username>/<repo-name>.gi
 
 ### 4. Move into the Project Folder and Install Dependencies
 
-This project uses Python 3.13. The command below installs all dependencies and creates a virtual environment in `.venv/`.
+The command below installs all dependencies and creates a virtual environment in `.venv/`.
 
 ```bash
 cd <repo-name>
