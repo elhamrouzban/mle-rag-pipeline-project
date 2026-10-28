@@ -48,7 +48,7 @@ class RAGPipeline:
 
         self.store.close()
         if isinstance(self.generator, ProviderGenerator):
-            self.generator.client.close()
+            self.generator.close()
 
     def _generator_from_settings(self) -> Generator:
         """Use provider generation only when an explicit API key is configured."""

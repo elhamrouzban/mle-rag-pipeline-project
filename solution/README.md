@@ -13,8 +13,8 @@ The default implementation uses:
 - [Groq](https://console.groq.com/docs/openai) as the primary optional
   generation provider and
   [Mistral](https://docs.mistral.ai/capabilities/completion/) as an alternative,
-  both called through the
-  [OpenAI Python library](https://github.com/openai/openai-python),
+  with optional [OpenRouter](https://openrouter.ai/docs) or [Google AI Studio](https://ai.google.dev/gemma/docs/core/gemma_on_gemini_api) access; `init_chat_model`
+  selects the native adapter using the same invocation interface,
 - deterministic extractive generation when no API key is configured, allowing
   the complete evaluation workflow to run without network generation cost.
 
@@ -151,11 +151,14 @@ Dry mode evaluates retrieval, thresholds, evidence filtering, and citation
 validation deterministically. To inspect model-generated answer variation:
 
 1. Add a provider API key to `.env`.
-2. Leave `LLM_PROVIDER=groq`, or set `LLM_PROVIDER=mistral`.
+2. Leave `LLM_PROVIDER=groq`, or select `mistral`, `openrouter` or `google`, then fill in the matching key and model from `.env.example`.
 3. Run `uv run python -m solution.rag_project evaluate --output storage/live_evaluation.md`.
 
 Keep API keys out of version control. Provider usage may be billed or rate
 limited. This keeps the live report separate without overwriting the reference.
+Calls have a 30-second timeout, no automatic retries and a 1,024-token output
+limit. Empty or incomplete replies are rejected; provider failures stop the
+live run rather than substituting an extractive answer.
 Review it independently because model variation can change answer metrics while
 retrieval stays fixed.
 

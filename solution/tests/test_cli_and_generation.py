@@ -6,7 +6,8 @@ from pathlib import Path
 import httpx
 import pytest
 from click.testing import CliRunner
-from openai import OpenAI
+from groq import RateLimitError
+from langchain_core.exceptions import LangChainException
 
 from solution.rag_project.cli import main
 from solution.rag_project.config import Settings
@@ -66,8 +67,8 @@ def test_cli_rejects_missing_question_file(tmp_path: Path) -> None:
     assert "does not exist" in result.output
 
 
-@pytest.mark.parametrize("provider_name", ["groq", "mistral"])
-@pytest.mark.parametrize("content", ["Evidence. [billing-refunds]", None])
+@pytest.mark.parametrize("provider_name", ["groq", "mistral", "openrouter"])
+@pytest.mark.parametrize("content", ["Evidence. [billing-refunds]"])
 def test_provider_uses_the_configured_endpoint_and_bounded_requests(
     smoke_pipeline: RAGPipeline,
     monkeypatch: pytest.MonkeyPatch,
@@ -76,18 +77,34 @@ def test_provider_uses_the_configured_endpoint_and_bounded_requests(
 ) -> None:
     monkeypatch.setenv("LLM_PROVIDER", provider_name)
     monkeypatch.setenv(f"{provider_name.upper()}_API_KEY", "fake-review-key")
+    for name in ("GROQ_MODEL", "MISTRAL_MODEL", "OPENROUTER_MODEL"):
+        monkeypatch.delenv(name, raising=False)
     provider = Settings.from_env().provider
+    assert (
+        provider.model
+        == {
+            "groq": "openai/gpt-oss-20b",
+            "mistral": "ministral-14b-latest",
+            "openrouter": "google/gemma-4-26b-a4b-it:free",
+        }[provider_name]
+    )
     requests = []
 
     def respond(request: httpx.Request) -> httpx.Response:
         requests.append(request)
+        assert request.headers["authorization"] == "Bearer fake-review-key"
         return httpx.Response(
             200,
+            request=request,
             json={
                 "id": "review-only",
                 "object": "chat.completion",
                 "created": 0,
-                "model": provider.model,
+                "system_fingerprint": None,
+                "usage": None,
+                "model": "fallback-model"
+                if provider_name == "openrouter"
+                else provider.model,
                 "choices": [
                     {
                         "index": 0,
@@ -98,25 +115,35 @@ def test_provider_uses_the_configured_endpoint_and_bounded_requests(
             },
         )
 
-    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
-        monkeypatch.setattr(
-            "solution.rag_project.generation.OpenAI",
-            lambda **kwargs: OpenAI(**kwargs, http_client=client),
+    with monkeypatch.context() as context:
+        context.setattr(
+            httpx.Client, "send", lambda self, request, **kwargs: respond(request)
         )
         generator = ProviderGenerator(provider)
         hits, _ = smoke_pipeline.retrieve("invoice refund")
         assert generator.generate("Refund?", hits) == (content or FALLBACK_TEXT)
-        assert generator.client.timeout == 30
-        assert generator.client.max_retries == 1
+        assert generator.mode == (
+            "live openrouter/fallback-model"
+            if provider_name == "openrouter"
+            else f"live {provider_name}/{provider.model}"
+        )
+        assert requests[0].extensions["timeout"]["read"] == 30
+        assert generator.client.model_dump()["max_retries"] == 0
         smoke_pipeline.generator = generator
         result = smoke_pipeline.answer(
             "What invoice number and payment references are needed for duplicate payments?"
         )
         assert result.status == ("answered" if content else "abstained")
         assert result.abstention_reason == (None if content else "generator_fallback")
-    assert str(requests[0].url) == provider.base_url + "/chat/completions"
+    expected = provider.base_url
+    assert str(requests[0].url) == expected + "/chat/completions"
     body = json.loads(requests[0].content)
     assert body["model"] == provider.model
+    if provider_name == "openrouter":
+        assert body["models"] == [body["model"], "openrouter/free"]
+    else:
+        assert "models" not in body
+    assert body["max_tokens"] == 1024
     assert [message["role"] for message in body["messages"]] == ["system", "user"]
     assert "different service or request type" in body["messages"][0]["content"]
 
@@ -125,4 +152,110 @@ def test_cli_configuration_errors_are_actionable() -> None:
     result = CliRunner().invoke(main, ["--hash-smoke", "--min-score", "nan", "index"])
     assert result.exit_code != 0
     assert "MIN_SCORE" in result.output
+    assert "Traceback" not in result.output
+
+
+@pytest.mark.parametrize(
+    "reason,content",
+    [
+        ("length", "Partial [billing-refunds]"),
+        ("content_filter", "Blocked"),
+        ("stop", None),
+        ("stop", ""),
+        ("stop", "  "),
+        (None, "Partial"),
+    ],
+)
+def test_provider_rejects_unusable_replies(monkeypatch, reason, content):
+    monkeypatch.setenv("LLM_PROVIDER", "mistral")
+    monkeypatch.setenv("MISTRAL_API_KEY", "test-only")
+    provider = Settings.from_env().provider
+    requests = []
+
+    def respond(request):
+        requests.append(request)
+        return httpx.Response(
+            200,
+            request=request,
+            json={
+                "id": "test",
+                "object": "chat.completion",
+                "created": 0,
+                "system_fingerprint": None,
+                "usage": None,
+                "model": provider.model,
+                "choices": [
+                    {
+                        "index": 0,
+                        "finish_reason": reason,
+                        "message": {"role": "assistant", "content": content},
+                    }
+                ],
+            },
+        )
+
+    with monkeypatch.context() as context:
+        context.setattr(
+            httpx.Client, "send", lambda self, request, **kwargs: respond(request)
+        )
+        with pytest.raises(ValueError):
+            ProviderGenerator(provider).generate("Test", [])
+    assert len(requests) == 1
+
+
+def test_provider_rejects_empty_choices(monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "mistral")
+    monkeypatch.setenv("MISTRAL_API_KEY", "test-only")
+    provider = Settings.from_env().provider
+    monkeypatch.setattr(
+        httpx.Client,
+        "send",
+        lambda self, request, **kwargs: httpx.Response(
+            200, request=request, json={"choices": []}
+        ),
+    )
+    with pytest.raises(ValueError, match="no choices"):
+        ProviderGenerator(provider).generate("Test", [])
+
+
+@pytest.mark.parametrize(
+    "command", [["ask", "What is the duplicate payment policy?"], ["evaluate"]]
+)
+@pytest.mark.parametrize("rate_limited", [False, True, "google"])
+def test_cli_generation_errors_are_actionable(
+    smoke_pipeline, monkeypatch, tmp_path, command, rate_limited
+):
+    error = (
+        LangChainException("private provider body")
+        if rate_limited == "google"
+        else (
+            RateLimitError(
+                "private provider body",
+                response=httpx.Response(
+                    429, request=httpx.Request("POST", "https://example.invalid")
+                ),
+                body=None,
+            )
+            if rate_limited
+            else ValueError("Incomplete provider response: length.")
+        )
+    )
+
+    def fail(*args):
+        raise error
+
+    monkeypatch.setattr(smoke_pipeline.generator, "generate", fail)
+    monkeypatch.setattr(
+        "solution.rag_project.cli.build_pipeline", lambda *args: smoke_pipeline
+    )
+    monkeypatch.chdir(tmp_path)
+    result = CliRunner().invoke(main, ["--hash-smoke", *command])
+    assert result.exit_code != 0
+    assert (
+        ("LangChainException" if rate_limited == "google" else "RateLimitError")
+        in result.output
+        if rate_limited
+        else "Incomplete" in result.output
+    )
+    assert "private provider body" not in result.output
     assert "Traceback" not in result.output

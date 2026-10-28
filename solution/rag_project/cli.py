@@ -6,6 +6,10 @@ from dataclasses import replace
 from pathlib import Path
 
 import click
+from groq import APIError
+from httpx import HTTPError
+from langchain_core.exceptions import LangChainException
+from openrouter.errors import OpenRouterError
 
 from .config import Settings
 from .embeddings import HashEmbedder
@@ -68,7 +72,23 @@ def index(pipeline: RAGPipeline) -> None:
 def ask(pipeline: RAGPipeline, question: str) -> None:
     """Answer one question and expose citations and safety outcomes."""
 
-    result = pipeline.answer(question)
+    try:
+        result = pipeline.answer(question)
+    except (
+        APIError,
+        HTTPError,
+        OpenRouterError,
+        LangChainException,
+        ValueError,
+    ) as error:
+        message = (
+            f"Provider request failed ({type(error).__name__}); check the API key, quota or service."
+            if isinstance(
+                error, (APIError, HTTPError, OpenRouterError, LangChainException)
+            )
+            else str(error)
+        )
+        raise click.ClickException(message) from None
     click.echo(json.dumps(result.model_dump(mode="json"), indent=2))
 
 
@@ -95,7 +115,23 @@ def evaluate(pipeline: RAGPipeline, cases: Path | None, output: Path | None) -> 
         if cases is not None
         else Path("solution/reports/reference_evaluation.md")
     )
-    summary = write_report(pipeline, output)
+    try:
+        summary = write_report(pipeline, output)
+    except (
+        APIError,
+        HTTPError,
+        OpenRouterError,
+        LangChainException,
+        ValueError,
+    ) as error:
+        message = (
+            f"Provider request failed ({type(error).__name__}); check the API key, quota or service."
+            if isinstance(
+                error, (APIError, HTTPError, OpenRouterError, LangChainException)
+            )
+            else str(error)
+        )
+        raise click.ClickException(message) from None
     click.echo(f"Wrote evaluation report to {output}")
     recall = (
         f"{summary.retrieval_recall_at_k:.3f}"

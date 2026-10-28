@@ -12,12 +12,13 @@ DEFAULT_EMBEDDING_REVISION = "1110a243fdf4706b3f48f1d95db1a4f5529b4d41"
 
 @dataclass(frozen=True)
 class ProviderConfig:
-    """OpenAI-compatible generation provider details."""
+    """Native generation provider details."""
 
     name: str
     api_key: str = field(repr=False)
     base_url: str
     model: str
+    fallback_model: str | None = None
 
 
 @dataclass(frozen=True)
@@ -47,6 +48,12 @@ class Settings:
         load_dotenv(root / ".env")
         provider_name = os.getenv("LLM_PROVIDER", "groq").strip().lower()
         providers = {
+            "google": ProviderConfig(
+                "google",
+                os.getenv("GOOGLE_API_KEY", ""),
+                "https://generativelanguage.googleapis.com",
+                os.getenv("GOOGLE_MODEL", "gemma-4-26b-a4b-it"),
+            ),
             "groq": ProviderConfig(
                 "groq",
                 os.getenv("GROQ_API_KEY", ""),
@@ -59,9 +66,19 @@ class Settings:
                 "https://api.mistral.ai/v1",
                 os.getenv("MISTRAL_MODEL", "ministral-14b-latest"),
             ),
+            "openrouter": ProviderConfig(
+                "openrouter",
+                os.getenv("OPENROUTER_API_KEY", ""),
+                "https://openrouter.ai/api/v1",
+                os.getenv("OPENROUTER_MODEL", "google/gemma-4-26b-a4b-it:free"),
+                os.getenv("OPENROUTER_FALLBACK_MODEL", "openrouter/free").strip()
+                or None,
+            ),
         }
         if provider_name not in providers:
-            raise ValueError("LLM_PROVIDER must be 'groq' or 'mistral'.")
+            raise ValueError(
+                "LLM_PROVIDER must be 'groq', 'mistral', 'openrouter' or 'google'."
+            )
         provider = providers[provider_name]
         storage_value = os.getenv("VECTOR_STORAGE_PATH", "")
         storage_path = root / storage_value if storage_value else None
