@@ -13,7 +13,7 @@ The default implementation uses:
 - [Groq](https://console.groq.com/docs/openai) as the primary optional
   generation provider and
   [Mistral](https://docs.mistral.ai/capabilities/completion/) as an alternative,
-  with optional [OpenRouter](https://openrouter.ai/docs) or [Google AI Studio](https://ai.google.dev/gemma/docs/core/gemma_on_gemini_api) access; `init_chat_model`
+  with optional [OpenRouter](https://openrouter.ai/docs), [Google AI Studio](https://ai.google.dev/gemma/docs/core/gemma_on_gemini_api), or [OpenAI](https://developers.openai.com/api/docs/models/gpt-6-luna) access; `init_chat_model`
   selects the native adapter using the same invocation interface,
 - deterministic extractive generation when no API key is configured, allowing
   the complete evaluation workflow to run without network generation cost.

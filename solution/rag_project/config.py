@@ -48,6 +48,12 @@ class Settings:
         load_dotenv(root / ".env")
         provider_name = os.getenv("LLM_PROVIDER", "groq").strip().lower()
         providers = {
+            "openai": ProviderConfig(
+                "openai",
+                os.getenv("OPENAI_API_KEY", ""),
+                "https://api.openai.com/v1",
+                os.getenv("OPENAI_MODEL", "gpt-6-luna"),
+            ),
             "google": ProviderConfig(
                 "google",
                 os.getenv("GOOGLE_API_KEY", ""),
@@ -77,7 +83,7 @@ class Settings:
         }
         if provider_name not in providers:
             raise ValueError(
-                "LLM_PROVIDER must be 'groq', 'mistral', 'openrouter' or 'google'."
+                "LLM_PROVIDER must be 'groq', 'mistral', 'openrouter', 'google' or 'openai'."
             )
         provider = providers[provider_name]
         storage_value = os.getenv("VECTOR_STORAGE_PATH", "")

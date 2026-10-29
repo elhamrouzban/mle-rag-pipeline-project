@@ -9,6 +9,7 @@ import click
 from groq import APIError
 from httpx import HTTPError
 from langchain_core.exceptions import LangChainException
+from openai import OpenAIError
 from openrouter.errors import OpenRouterError
 
 from .config import Settings
@@ -76,6 +77,7 @@ def ask(pipeline: RAGPipeline, question: str) -> None:
         result = pipeline.answer(question)
     except (
         APIError,
+        OpenAIError,
         HTTPError,
         OpenRouterError,
         LangChainException,
@@ -84,7 +86,8 @@ def ask(pipeline: RAGPipeline, question: str) -> None:
         message = (
             f"Provider request failed ({type(error).__name__}); check the API key, quota or service."
             if isinstance(
-                error, (APIError, HTTPError, OpenRouterError, LangChainException)
+                error,
+                (APIError, OpenAIError, HTTPError, OpenRouterError, LangChainException),
             )
             else str(error)
         )
@@ -125,6 +128,7 @@ def evaluate(pipeline: RAGPipeline, cases: Path | None, output: Path | None) -> 
     except (
         APIError,
         HTTPError,
+        OpenAIError,
         OpenRouterError,
         LangChainException,
         ValueError,
@@ -132,7 +136,8 @@ def evaluate(pipeline: RAGPipeline, cases: Path | None, output: Path | None) -> 
         message = (
             f"Provider request failed ({type(error).__name__}); check the API key, quota or service."
             if isinstance(
-                error, (APIError, HTTPError, OpenRouterError, LangChainException)
+                error,
+                (APIError, OpenAIError, HTTPError, OpenRouterError, LangChainException),
             )
             else str(error)
         )

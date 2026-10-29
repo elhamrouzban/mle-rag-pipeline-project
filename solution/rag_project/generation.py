@@ -10,6 +10,7 @@ import httpx
 from groq import APIError
 from langchain.chat_models import init_chat_model
 from langchain_core.exceptions import LangChainException
+from openai import OpenAIError
 from openrouter import OpenRouter
 from openrouter.errors import OpenRouterError
 from pydantic import SecretStr
@@ -184,7 +185,9 @@ class ProviderGenerator:
             else None,
         )
         # The adapters expose different injection names for the same owned transport.
-        transport_arg = "http_client" if provider.name == "groq" else "client"
+        transport_arg = (
+            "http_client" if provider.name in {"groq", "openai"} else "client"
+        )
         transport_options: dict[str, Any] = {transport_arg: self.http_client}
         try:
             if provider.name == "openrouter":
@@ -205,6 +208,8 @@ class ProviderGenerator:
                 }
             elif provider.name == "google":
                 transport_options = {"vertexai": False}
+            elif provider.name == "openai":
+                transport_options["reasoning_effort"] = "none"
             self.client = init_chat_model(
                 model=provider.model,
                 model_provider={"mistral": "mistralai", "google": "google_genai"}.get(
@@ -246,6 +251,7 @@ class ProviderGenerator:
             raise ValueError("The provider returned an invalid response.") from error
         except (
             APIError,
+            OpenAIError,
             httpx.HTTPError,
             OpenRouterError,
             LangChainException,

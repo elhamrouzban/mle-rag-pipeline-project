@@ -84,7 +84,7 @@ def test_cli_rejects_missing_question_file(tmp_path: Path) -> None:
     assert "does not exist" in result.output
 
 
-@pytest.mark.parametrize("provider_name", ["groq", "mistral", "openrouter"])
+@pytest.mark.parametrize("provider_name", ["groq", "mistral", "openrouter", "openai"])
 @pytest.mark.parametrize("content", ["Evidence. [billing-refunds]"])
 def test_provider_uses_the_configured_endpoint_and_bounded_requests(
     smoke_pipeline: RAGPipeline,
@@ -94,7 +94,7 @@ def test_provider_uses_the_configured_endpoint_and_bounded_requests(
 ) -> None:
     monkeypatch.setenv("LLM_PROVIDER", provider_name)
     monkeypatch.setenv(f"{provider_name.upper()}_API_KEY", "fake-review-key")
-    for name in ("GROQ_MODEL", "MISTRAL_MODEL", "OPENROUTER_MODEL"):
+    for name in ("GROQ_MODEL", "MISTRAL_MODEL", "OPENROUTER_MODEL", "OPENAI_MODEL"):
         monkeypatch.delenv(name, raising=False)
     provider = Settings.from_env().provider
     assert (
@@ -103,6 +103,7 @@ def test_provider_uses_the_configured_endpoint_and_bounded_requests(
             "groq": "openai/gpt-oss-20b",
             "mistral": "ministral-14b-latest",
             "openrouter": "google/gemma-4-26b-a4b-it:free",
+            "openai": "gpt-6-luna",
         }[provider_name]
     )
     requests = []
@@ -160,7 +161,10 @@ def test_provider_uses_the_configured_endpoint_and_bounded_requests(
         assert body["models"] == [body["model"], "openrouter/free"]
     else:
         assert "models" not in body
-    assert body["max_tokens"] == 1024
+    token_key = "max_completion_tokens" if provider_name == "openai" else "max_tokens"
+    assert body[token_key] == 1024
+    if provider_name == "openai":
+        assert body["reasoning_effort"] == "none"
     assert [message["role"] for message in body["messages"]] == ["system", "user"]
     assert "different service or request type" in body["messages"][0]["content"]
 
