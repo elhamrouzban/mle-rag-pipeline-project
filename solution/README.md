@@ -21,16 +21,18 @@ The default implementation uses:
 ## What the solution does
 
 ```mermaid
-flowchart LR
+flowchart TD
     A["Markdown<br>sources"] --> B["Paragraph-aware<br>chunks"]
     B --> C["Sentence Transformer<br>embeddings"]
     C --> D["Qdrant local<br>collection"]
-    Q["Question"] --> E["Top-k<br>retrieval"]
+    Q["Question"] --> E["Top-k retrieval<br>+ unsafe-passage filter"]
     D --> E
-    E --> F["Safety filter<br>and threshold"]
-    F --> G["Dry or live<br>generation"]
+    E --> F{"Evidence passes<br>threshold?"}
+    F -->|Yes| G["Dry or live<br>generation"]
+    F -->|No| J["Abstain"]
     G --> H["Citation<br>validator"]
     H --> I["Evaluation<br>report"]
+    J --> I
 ```
 
 ## Read In Three Steps

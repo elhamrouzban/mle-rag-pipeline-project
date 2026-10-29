@@ -15,15 +15,17 @@ By the end of this repository, you should be able to:
 ## Learning Path
 
 ```mermaid
-flowchart LR
+flowchart TD
     A["Knowledge<br>base"] --> B["Chunk and<br>preserve metadata"]
     B --> C["Embed and<br>index"]
     D["Support question"] --> E["Retrieve<br>evidence"]
     C --> E
-    E --> F["Apply evidence<br>threshold"]
-    F --> G["Generate<br>cited answer"]
+    E --> F{"Accepted safe<br>evidence?"}
+    F -->|Yes| G["Generate<br>cited answer"]
+    F -->|No| J["Abstain"]
     G --> H["Validate citations<br>and safety"]
     H --> I["Evaluation<br>report"]
+    J --> I
 ```
 
 | File / Folder | Description |
