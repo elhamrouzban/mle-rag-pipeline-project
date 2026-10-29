@@ -1,6 +1,7 @@
 """Evaluation metrics and report generation for the complete RAG path."""
 
 import json
+import re
 from pathlib import Path
 
 from .generation import CITATION_PATTERN, DryRunGenerator
@@ -25,12 +26,14 @@ def _rank_of_expected(retrieved: list[str], expected: list[str]) -> int | None:
 
 
 def _term_coverage(answer: str, required_terms: list[str]) -> float:
-    """Measure whether expected key facts appear in a supported answer."""
+    """Measure whole-term coverage, not factual correctness or semantic support."""
 
     if not required_terms:
         return 1.0
-    lowered = answer.lower()
-    matches = sum(term.lower() in lowered for term in required_terms)
+    matches = sum(
+        re.search(rf"(?<!\w){re.escape(term)}(?!\w)", answer, re.IGNORECASE) is not None
+        for term in required_terms
+    )
     return matches / len(required_terms)
 
 

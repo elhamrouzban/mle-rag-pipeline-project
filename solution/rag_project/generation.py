@@ -97,7 +97,11 @@ def citations_are_valid(answer: str, hits: Sequence[SearchHit]) -> bool:
 
     cited = citations_in(answer)
     retrieved = {hit.document_id for hit in hits}
-    return bool(cited) and set(cited).issubset(retrieved)
+    return (
+        bool(CITATION_PATTERN.sub("", answer).strip())
+        and bool(cited)
+        and set(cited).issubset(retrieved)
+    )
 
 
 class Generator(Protocol):

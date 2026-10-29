@@ -101,7 +101,7 @@ def ask(pipeline: RAGPipeline, question: str) -> None:
 @click.option(
     "--output",
     type=click.Path(path_type=Path),
-    help="Report path; custom question sets default to storage/<name>_evaluation.md.",
+    help="Report path; defaults to storage/final_evaluation.md or storage/<custom-set>_evaluation.md.",
 )
 @click.pass_obj
 def evaluate(pipeline: RAGPipeline, cases: Path | None, output: Path | None) -> None:
@@ -113,8 +113,13 @@ def evaluate(pipeline: RAGPipeline, cases: Path | None, output: Path | None) -> 
     output = output or (
         Path("storage") / f"{cases.stem}_evaluation.md"
         if cases is not None
-        else Path("solution/reports/reference_evaluation.md")
+        else Path("storage/final_evaluation.md")
     )
+    reference = Path(__file__).resolve().parents[1] / "reports/reference_evaluation.md"
+    if output.with_suffix(".md").resolve() == reference.resolve():
+        raise click.UsageError(
+            "Generated results must not overwrite the reference report or its trace."
+        )
     try:
         summary = write_report(pipeline, output)
     except (

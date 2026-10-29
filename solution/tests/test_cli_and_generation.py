@@ -50,12 +50,29 @@ def test_cli_keeps_calibration_and_final_reports_separate(
         report = tmp_path / "storage/calibration_evaluation.md"
         filename, count = "calibration.json", 6
     else:
-        report = tmp_path / "solution/reports/reference_evaluation.md"
+        report = tmp_path / "storage/final_evaluation.md"
         filename, count = "questions.json", 16
     result = CliRunner().invoke(main, arguments)
     assert result.exit_code == 0, result.output
     assert f"Question set: `{filename}`" in report.read_text()
     assert len(json.loads(report.with_suffix(".json").read_text())["rows"]) == count
+    assert reference.read_bytes() == original
+
+
+@pytest.mark.parametrize("suffix", ["md", "json"])
+def test_generated_results_cannot_replace_reference(suffix):
+    reference = Path(__file__).parents[1] / "reports/reference_evaluation.md"
+    original = reference.read_bytes()
+    result = CliRunner().invoke(
+        main,
+        [
+            "--hash-smoke",
+            "evaluate",
+            "--output",
+            str(reference.with_suffix(f".{suffix}")),
+        ],
+    )
+    assert result.exit_code == 2
     assert reference.read_bytes() == original
 
 

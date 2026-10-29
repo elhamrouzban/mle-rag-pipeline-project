@@ -7,6 +7,7 @@ import pytest
 
 from solution.rag_project.evaluation import (
     _literal_support,
+    _term_coverage,
     evaluate,
     load_cases,
     render_report,
@@ -14,6 +15,11 @@ from solution.rag_project.evaluation import (
 from solution.rag_project.generation import FALLBACK_TEXT
 from solution.rag_project.models import EvaluationCase, SearchHit
 from solution.rag_project.pipeline import RAGPipeline
+
+
+def test_term_coverage_does_not_match_inside_other_words():
+    assert _term_coverage("This is unconfirmed.", ["confirmed"]) == 0
+    assert _term_coverage("Confirmed in 30 days.", ["confirmed", "30 days"]) == 1
 
 
 def test_evaluation_retains_each_case_and_required_report_sections(

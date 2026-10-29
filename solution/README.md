@@ -117,10 +117,10 @@ The Markdown table shows the reason alongside the status.
 uv run python -m solution.rag_project evaluate
 ```
 
-This writes [reports/reference_evaluation.md](reports/reference_evaluation.md)
-and a local JSON trace at `reports/reference_evaluation.json`. The JSON trace is
-ignored because it is regenerated; the Markdown report is retained as a
-readable reference artifact.
+This writes `storage/final_evaluation.md` and its JSON trace, both local artifacts.
+It preserves the [checked-in reference report](reports/reference_evaluation.md);
+`--output` cannot target that report or its trace.
+The reference is a historical example; local results reflect the current configuration and validation rules.
 
 ### 5. Run Tests
 

@@ -45,6 +45,16 @@ def test_supported_question_returns_cited_billing_evidence(
     assert result.abstention_reason is None
 
 
+def test_citation_without_answer_text_is_rejected(smoke_pipeline, monkeypatch):
+    monkeypatch.setattr(
+        smoke_pipeline.generator, "generate", lambda *args: " [billing-refunds] "
+    )
+    result = smoke_pipeline.answer(
+        "What invoice number and payment references are needed for duplicate payments?"
+    )
+    assert result.status == "invalid_citations"
+
+
 def test_unsupported_question_abstains(smoke_pipeline: RAGPipeline) -> None:
     """Nearest-neighbor search must not create a cafeteria policy."""
 
