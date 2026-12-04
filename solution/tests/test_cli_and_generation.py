@@ -84,14 +84,27 @@ def test_cli_rejects_missing_question_file(tmp_path: Path) -> None:
     assert "does not exist" in result.output
 
 
-@pytest.mark.parametrize("provider_name", ["groq", "mistral", "openrouter", "openai"])
+@pytest.mark.parametrize(
+    "provider_name,reasoning_effort",
+    [
+        ("groq", None),
+        ("mistral", None),
+        ("openrouter", None),
+        ("openai", None),
+        pytest.param("openai", "none", id="openai-none"),
+    ],
+)
 @pytest.mark.parametrize("content", ["Evidence. [billing-refunds]"])
 def test_provider_uses_the_configured_endpoint_and_bounded_requests(
     smoke_pipeline: RAGPipeline,
     monkeypatch: pytest.MonkeyPatch,
     provider_name: str,
     content: str | None,
+    reasoning_effort: str | None,
 ) -> None:
+    monkeypatch.delenv("OPENAI_REASONING_EFFORT", raising=False)
+    if reasoning_effort:
+        monkeypatch.setenv("OPENAI_REASONING_EFFORT", reasoning_effort)
     monkeypatch.setenv("LLM_PROVIDER", provider_name)
     monkeypatch.setenv(f"{provider_name.upper()}_API_KEY", "fake-review-key")
     for name in ("GROQ_MODEL", "MISTRAL_MODEL", "OPENROUTER_MODEL", "OPENAI_MODEL"):
@@ -164,7 +177,13 @@ def test_provider_uses_the_configured_endpoint_and_bounded_requests(
     token_key = "max_completion_tokens" if provider_name == "openai" else "max_tokens"
     assert body[token_key] == 1024
     if provider_name == "openai":
-        assert body["reasoning_effort"] == "none"
+        assert body["reasoning_effort"] == (reasoning_effort or "low")
+    if provider_name == "openai" and reasoning_effort is None:
+        assert "temperature" not in body
+    elif provider_name == "groq":
+        assert body["temperature"] == pytest.approx(0, abs=1e-7)
+    else:
+        assert body["temperature"] == 0
     assert [message["role"] for message in body["messages"]] == ["system", "user"]
     assert "different service or request type" in body["messages"][0]["content"]
 

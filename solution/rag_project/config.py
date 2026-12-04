@@ -19,6 +19,7 @@ class ProviderConfig:
     base_url: str
     model: str
     fallback_model: str | None = None
+    reasoning_effort: str = "low"
 
 
 @dataclass(frozen=True)
@@ -53,6 +54,10 @@ class Settings:
                 os.getenv("OPENAI_API_KEY", ""),
                 "https://api.openai.com/v1",
                 os.getenv("OPENAI_MODEL", "gpt-6-luna"),
+                reasoning_effort=os.getenv("OPENAI_REASONING_EFFORT", "low")
+                .strip()
+                .lower()
+                or "low",
             ),
             "google": ProviderConfig(
                 "google",

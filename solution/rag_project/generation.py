@@ -209,7 +209,9 @@ class ProviderGenerator:
             elif provider.name == "google":
                 transport_options = {"vertexai": False}
             elif provider.name == "openai":
-                transport_options["reasoning_effort"] = "none"
+                transport_options["reasoning_effort"] = provider.reasoning_effort
+            if provider.name != "openai" or provider.reasoning_effort == "none":
+                transport_options["temperature"] = 0
             self.client = init_chat_model(
                 model=provider.model,
                 model_provider={"mistral": "mistralai", "google": "google_genai"}.get(
@@ -218,7 +220,6 @@ class ProviderGenerator:
                 api_key=SecretStr(provider.api_key),
                 timeout=30000 if provider.name == "openrouter" else 30,
                 max_retries=0,
-                temperature=0,
                 max_tokens=1024,
                 **transport_options,
             )
