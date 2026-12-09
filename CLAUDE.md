@@ -75,6 +75,8 @@ phase (or any notable step), update:
 1. [WORKFLOW.md](WORKFLOW.md):
    - tick the phase checkboxes;
    - add the phase record: **What we did, Why, Tools, Outputs, Result / lesson**;
+   - describe every decision in full here (what, values, why); other files
+     may point to WORKFLOW.md, never the other way round;
    - add new tools to the **Tools used** table;
    - add the steps to the **Timeline** table, in order.
 2. [README.md](README.md), if setup, commands, or project structure changed.
