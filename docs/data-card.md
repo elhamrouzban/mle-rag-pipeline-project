@@ -94,7 +94,7 @@ it. Any chosen threshold is weakly supported; the report must say so.
 | Decision | Implication from findings |
 |---|---|
 | Chunking | Paragraph-level chunks with the document title prepended (F1); no overlap needed at this size |
-| Metadata per chunk | `document_id`, `title`, `chunk_index`, `domain`, `source_path`, content hash |
+| Metadata per chunk | `chunk_id`, `document_id`, `title`, `chunk_index`, `text`, `source_path` |
 | Embedding model | English, short texts → a small model is sufficient; compare 2 models on calibration |
 | Retrieval | top-k ≥ 3 so a second relevant document can appear (F3, F4) |
 | Abstention | Score threshold **plus** an applicability check (F5) |
