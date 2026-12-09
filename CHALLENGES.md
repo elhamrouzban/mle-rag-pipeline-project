@@ -24,3 +24,18 @@ Copy this block for each new challenge.
 ## Challenges
 
 <!-- Add new entries below this line, newest first. -->
+
+### 2026-12-09 — Reference answer relevance 0.962, not 1.000 (q09)
+
+- **Area:** evaluation
+- **Status:** open (to handle in our own rubric)
+- **Problem:** Running the reference solution gives answer relevance 0.962,
+  while the checked-in reference report shows 1.000. Only q09 scores 0.50.
+- **Cause:** The relevance check matches whole terms only
+  (`(?<!\w)term(?!\w)`). The answer says "authentication tokens", the required
+  term is "authentication token", so the plural does not count. The checked-in
+  report predates this stricter matching.
+- **Solution:** None yet. Our rubric must decide how to treat plurals and word
+  forms (e.g. normalise or stem before matching) and document that choice.
+- **Lesson:** A literal-term metric can punish a correct answer for wording.
+  Always check low scores against the actual answer text.

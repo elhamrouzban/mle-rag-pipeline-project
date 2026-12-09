@@ -7,17 +7,16 @@ done. Each phase is built on its own branch and merged with a pull request.
 
 - [x] Create repository from template and connect `origin` to GitHub
 - [x] Add [CLAUDE.md](CLAUDE.md) and [CHALLENGES.md](CHALLENGES.md)
-- [ ] `uv sync` and `cp .env.example .env`
-- [ ] Run the reference solution once to see the expected behaviour
+- [x] `uv sync` and `cp .env.example .env`
+- [x] Run the reference solution once to see the expected behaviour
 
 ## Phase 1 — Explore the data
 
 Branch: `explore-data`
 
-- [ ] Read all 10 documents in `data/knowledge_base/`
-- [ ] Study `calibration.json` and `questions.json` (supported vs. abstain cases)
-- [ ] Note document lengths, headings, and the prompt-injection example
-- [ ] Optional: exploration notebook in `notebooks/`
+- [x] Automated corpus profile: `scripts/profile_corpus.py`
+- [x] Data card with findings and design implications: [docs/data-card.md](docs/data-card.md)
+- [x] Profile evaluation sets (coverage, multi-source, abstain cases)
 
 ## Phase 2 — Corpus and index (Milestone 1)
 

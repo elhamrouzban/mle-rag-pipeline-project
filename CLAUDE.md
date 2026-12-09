@@ -13,8 +13,18 @@ assistant for the fictional Northstar support team. The full brief is in
 - `data/evaluation/questions.json` — final evaluation set.
 - `solution/` — reference implementation. Read it for comparison; do not modify
   it unless explicitly asked.
+- `docs/data-card.md` — corpus profile, findings, design implications.
+- `scripts/` — one-off analysis tools (e.g. `profile_corpus.py`).
 - Our own implementation goes in `src/`, tests in `tests/`, and the report in
   `reports/evaluation_report.md`.
+
+## Approach
+
+Treat this as a real, production-scale RAG project, not a toy exercise. Use
+industry practice even on this small corpus: automated profiling instead of
+manual reading, a data card, recorded design decisions, one branch and PR per
+phase, and for each decision note what would change at production scale
+(large corpora, access control, freshness, multilingual data).
 
 ## Commands
 
