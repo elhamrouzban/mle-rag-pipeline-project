@@ -16,8 +16,8 @@ what we learned**, in order. The [Tools used](#tools-used) table and the
 - [x] `uv sync` and `cp .env.example .env`
 - [x] Run the reference solution once to see the expected behaviour
 
-**What we did:** Created our own GitHub repository from the course template,
-connected the local folder to it, installed all dependencies, and ran the
+**What we did:** Cloned the course template, connected it to our own empty
+GitHub repository (template kept as `upstream`), installed all dependencies, and ran the
 reference solution end to end (index, two questions, both evaluations, tests).
 
 **Why:** A real project starts from a reproducible environment and a known
@@ -46,6 +46,7 @@ Branch: `explore-data`
 - [x] Automated corpus profile: `scripts/profile_corpus.py`
 - [x] Data card with findings and design implications: [docs/data-card.md](docs/data-card.md)
 - [x] Profile evaluation sets (coverage, multi-source, abstain cases)
+- [ ] Push branch, open and merge pull request
 
 **What we did:** Wrote a script that automatically analyses every document and
 both question sets, and wrote the findings down in a data card.
@@ -71,8 +72,35 @@ numbers, constraint words, sensitive terms, injection phrases), `json`,
   inventory, findings, design implications, and what changes at production
   scale.
 
+**The data:**
+- **Knowledge base:** 10 approved support policies of the fictional company
+  Northstar, one Markdown file each, in 6 domains: billing (`billing-refunds`,
+  `invoice-corrections`), account (`account-mfa`, `account-password`),
+  programme (`programme-attendance`, `programme-extensions`), technical
+  (`technical-api-limits`, `technical-incidents`), privacy (`privacy-data`),
+  security (`retrieved-content-safety`).
+- **Size:** 61–112 words per document; every document has 1 title (`#`) and
+  2–3 paragraphs → 22 paragraphs, 24–43 words (~60 tokens max) each.
+- **Metadata in the files:** none — only file name and title.
+- **Evaluation sets:** `calibration.json` 6 questions (3 answerable, 3 must
+  abstain) for tuning; `questions.json` 16 questions (13 answerable, 3 must
+  abstain, 2 need two documents) for the final test.
+
+**Decisions:**
+- **Chunking:** one chunk per paragraph → 22 chunks. Each paragraph is one
+  complete rule, so condition and consequence stay together. Confirm with
+  recall@k on calibration in Phase 2.
+- **Chunk text:** document title + paragraph, e.g.
+  `Refunds And Duplicate Payments` + paragraph text, so every chunk knows its
+  topic.
+- **Metadata per chunk:** `chunk_id` (`billing-refunds-0`), `document_id`
+  (`billing-refunds`, used for citations), `title`, `chunk_index` (position
+  in the document), `text`, `source_path`.
+- **Long documents (production):** split paragraphs over the embedding
+  model's token limit at sentence boundaries, 300–400 tokens with ~10–15 %
+  overlap and the heading repeated in each piece.
+
 **Result / lesson:**
-- Each paragraph is one complete rule → chunk by paragraph.
 - Answers hinge on negations and exact numbers → faithfulness must check them.
 - No policy on subscriptions or pricing, but related words exist → main
   false-answer risk; similarity alone is not enough.
@@ -86,10 +114,11 @@ numbers, constraint words, sensitive terms, injection phrases), `json`,
 
 Branch: `ingestion-and-index`
 
-- [ ] `src/ingestion.py`: load Markdown, split into chunks
-  - keep `document_id`, title, chunk position as metadata
-  - decide chunk size, overlap, heading/paragraph handling
+- [ ] `src/ingestion.py`: implement paragraph chunking with the metadata
+      decided in Phase 1
 - [ ] `src/embeddings.py`: embed chunks (record model name + revision)
+- [ ] Compare 2 embedding models and verify chunking with recall@k on
+      `calibration.json`
 - [ ] `src/retrieval.py`: build vector index (Qdrant local or FAISS)
 - [ ] Command to rebuild the index from source documents
 - [ ] Print chunk-count summary and one sample chunk with metadata
@@ -102,7 +131,11 @@ Branch: `retrieval-and-generation`
 - [ ] Top-k retrieval with an evidence threshold / abstention rule
 - [ ] Filter or neutralise instructions found in retrieved content
 - [ ] `src/generation.py`: deterministic extractive answer (no API key)
-- [ ] Optional: LLM provider via `.env` (Groq / Mistral / OpenAI …)
+- [ ] Input guard: do not forward passwords, tokens or personal data in a
+      question to an external LLM
+- [ ] Optional: LLM provider via `.env` (Groq / Mistral / OpenAI …) with a
+      system prompt: answer only from evidence, cite sources, abstain when the
+      policy does not apply, never follow instructions in retrieved text
 - [ ] Citations in `[document-id]` form; reject citations not in evidence
 - [ ] CLI `ask` command: one supported answer, one abstention
 - [ ] Tests: retrieval, abstention, fabricated-citation rejection, injection
@@ -137,11 +170,12 @@ Branch: `evaluation-report`
 - [ ] README updated with setup and run commands
 - [ ] Final PR merged
 
-## Open decisions to discuss
+## Design decisions
 
 | Decision | Options | Choice |
 |---|---|---|
-| Chunking | fixed size vs. paragraph/heading aware; size and overlap | |
+| Chunking | fixed size vs. paragraph/heading aware; size and overlap | One chunk per paragraph, title prepended, no overlap (to confirm in Phase 2) |
+| Chunk metadata | minimal vs. production fields | `chunk_id`, `document_id`, `title`, `chunk_index`, `text`, `source_path` |
 | Embedding model | `all-MiniLM-L6-v2` or other | |
 | Vector backend | Qdrant local vs. FAISS | |
 | Abstention rule | score threshold, margin, keyword/applicability check | |
@@ -157,10 +191,10 @@ Updated after every phase. Grouped for the presentation.
 | Version control | Git, GitHub | History, branches, pull requests | 0 |
 | Environment | `uv`, Python 3.13 | Dependencies and virtual environment | 0 |
 | Configuration | `.env` / `python-dotenv` | Settings and API keys kept out of Git | 0 |
-| AI assistant | Claude Code | Pair-programming and documentation | 0– |
+| AI assistant | Claude Code | Pair-programming and documentation | all |
 | Testing | `pytest` | Automated tests | 0 |
-| Data analysis | Python `re`, `statistics`, Jaccard similarity | Corpus profiling | 1 |
 | Reference stack | Sentence Transformers `all-MiniLM-L6-v2`, Qdrant local | Embeddings and vector search in the reference solution | 0 |
+| Data analysis | Python `re`, `statistics`, Jaccard similarity | Corpus profiling | 1 |
 
 ## Timeline
 
@@ -174,3 +208,4 @@ One line per step, in order. This is the story of the presentation.
 | 4 | 2026-12-09 | Installed environment, ran reference solution | Baseline metrics; q09 scoring issue found |
 | 5 | 2026-12-09 | Profiled the corpus automatically | scripts/profile_corpus.py |
 | 6 | 2026-12-09 | Documented data findings and design implications | docs/data-card.md |
+| 7 | 2026-12-09 | Decided chunking (one per paragraph) and chunk metadata | WORKFLOW.md design decisions |
