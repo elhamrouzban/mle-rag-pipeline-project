@@ -1,0 +1,61 @@
+"""Data records shared by ingestion, storage and retrieval."""
+
+from dataclasses import asdict, dataclass
+
+
+@dataclass(frozen=True)
+class Parent:
+    """A section: the text under one heading. Stored once in SQLite."""
+
+    parent_id: str  # e.g. "billing-refunds-s0"
+    document_id: str  # citation ID, e.g. "billing-refunds"
+    title: str
+    heading_path: str  # "A > B" when headings are nested
+    section_index: int
+    text: str  # all paragraphs of the section
+    source_path: str
+
+
+@dataclass(frozen=True)
+class Child:
+    """A paragraph (or one part of a long paragraph). Embedded and searched."""
+
+    chunk_id: str  # e.g. "billing-refunds-s0-p0-0"
+    document_id: str
+    title: str
+    heading_path: str
+    parent_id: str
+    paragraph_index: int  # position inside the section
+    part: int  # 0-based part of a split paragraph
+    parts_total: int
+    chunk_index: int  # position in the whole document
+    text: str
+    source_path: str
+
+    @property
+    def embedding_text(self) -> str:
+        """Heading + paragraph, so every chunk carries its topic."""
+
+        return f"{self.heading_path}\n{self.text}"
+
+    def payload(self) -> dict:
+        """Metadata stored next to the vector in Qdrant."""
+
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class SearchHit:
+    """One retrieved child with its similarity score."""
+
+    child: Child
+    score: float
+
+
+@dataclass(frozen=True)
+class RetrievedParent:
+    """A parent section returned to the generator, with the evidence that found it."""
+
+    parent: Parent
+    best_score: float  # highest score among its retrieved children
+    matched_chunk_ids: tuple[str, ...]
