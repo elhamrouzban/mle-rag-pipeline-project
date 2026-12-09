@@ -134,6 +134,27 @@ code .
 
 If you create a notebook to explore the data, select the Python environment created by `uv sync` as the kernel.
 
+## Our Implementation
+
+Our own pipeline lives in [src/](src/); its design, decisions and results are
+recorded phase by phase in [WORKFLOW.md](WORKFLOW.md).
+
+```bash
+uv run python -m src index                 # rebuild Qdrant + SQLite from data/knowledge_base, print summary
+uv run python -m src index --model minilm  # use another embedding model: minilm | mpnet | e5
+uv run python -m src compare-models        # compare embedding models on calibration.json
+uv run pytest tests                        # run our tests
+```
+
+Our embedding model is `sentence-transformers/all-mpnet-base-v2`, selected
+after comparing it with `all-MiniLM-L6-v2` and `multilingual-e5-small` on the
+calibration set (see WORKFLOW.md, Phase 2).
+
+Embedding models are loaded from the local Hugging Face cache
+(`~/.cache/huggingface`), pinned to the revisions in
+[src/config.py](src/config.py). If a model is missing, the `index` command
+downloads it once. Generated files go to `storage/` (git-ignored).
+
 ## Reference Solution
 
 This repository includes a complete local reference implementation in [solution/](solution/).

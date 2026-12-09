@@ -25,6 +25,23 @@ Copy this block for each new challenge.
 
 <!-- Add new entries below this line, newest first. -->
 
+### 2026-12-09 — Similarity scores cannot separate answerable from unanswerable questions
+
+- **Area:** embeddings / threshold
+- **Status:** open (handled in Phase 3–4)
+- **Problem:** In the model comparison, the strongest question that must
+  abstain (cal05, subscription cancellation) scores almost as high as the
+  weakest answerable one: gap only +0.029 to +0.068. With E5 all scores sit
+  between 0.77 and 0.90.
+- **Cause:** Unsupported questions share words and topic with real policies
+  ("refund", "subscription"), so they land near billing text. E5 produces
+  compressed similarity scores by design.
+- **Solution:** Pending. A score threshold alone is fragile; add an
+  applicability check (does the policy actually cover the request?).
+- **Lesson:** Compare models on score separation, not only recall and MRR.
+  Thresholds are model-specific and must be re-calibrated when the model
+  changes.
+
 ### 2026-12-09 — Chunking by meaning can split a rule from its condition
 
 - **Area:** ingestion
@@ -40,9 +57,9 @@ Copy this block for each new challenge.
   `billing-refunds`, 0.48 and 0.22 in `retrieved-content-safety`; inside
   paragraphs it was 0.30–0.45. So one real break per document looked *more*
   similar than the text inside paragraphs.
-- **Solution:** Paragraph chunking (authors already group one rule per
-  paragraph); paragraphs over the token limit split at sentence boundaries
-  into parts linked by `parent_id` and expanded back together at retrieval.
+- **Solution:** Structure-aware chunking: each paragraph is a child chunk
+  (authors already group one rule per paragraph), its section is the parent;
+  paragraphs over the token limit split only at sentence boundaries.
   Details: WORKFLOW.md, Phase 1 decisions.
 - **Lesson:** "Semantic" chunking is not automatically better. Use document
   structure first, measure alternatives, and keep related pieces linked.

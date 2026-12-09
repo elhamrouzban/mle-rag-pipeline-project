@@ -88,41 +88,86 @@ numbers, constraint words, sensitive terms, injection phrases), `json`,
   abstain, 2 need two documents) for the final test.
 
 **Decisions:**
-- **Chunking:** one chunk per paragraph → 22 chunks. Each paragraph is one
-  complete rule, so condition and consequence stay together. Confirm with
-  recall@k on calibration in Phase 2.
-- **Chunk text:** document title + paragraph, e.g.
-  `Refunds And Duplicate Payments` + paragraph text, so every chunk knows its
+- **Chunking strategy — structure-aware, three levels:**
+  `document → section (text under one heading) → paragraph → sentence parts`.
+  We split by the author's structure (headings, blank lines), not by
+  semantic similarity: our semantic-chunking test cut a rule away from its
+  condition (see CHALLENGES.md). Structure-aware splitting is the industry
+  default; semantic chunking is mainly for unstructured text (transcripts,
+  OCR).
+- **Parent = section, child = paragraph:**
+  - **Parent** = one section. Every document here has exactly one `#`
+    heading, so one section = the whole document → **10 parents**
+    (61–112 words each). In large documents a parent is one heading's
+    section, never a whole 50-page file.
+  - **Child** = one paragraph → **22 children**. Each paragraph is one
+    complete rule, so condition and consequence stay together.
+  - **Long paragraph:** if heading + paragraph exceeds the chunk limit of
+    200 tokens (counted with the model's own tokenizer; below every
+    candidate model's input limit: MiniLM 256, MPNet 384, E5 512), split it at sentence boundaries into several child parts with a
+    one-sentence overlap. Never split inside a sentence. Here no paragraph
+    needs this (max ~60 tokens); the split path is covered by tests.
+  - **Very large section (production):** if a parent is too big to send to
+    the generator (e.g. > 2,000 tokens), send the matched paragraph plus its
+    neighbours instead of the whole section.
+- **Chunk text (what is embedded):** heading + paragraph, e.g.
+  `Refunds And Duplicate Payments` + paragraph text, so every child knows its
   topic.
-- **Long paragraphs (parent–child):** a paragraph is the *parent*. If
-  title + paragraph exceeds the embedding limit (MiniLM: 256 tokens, counted
-  with the model's own tokenizer; target ≤ 200), split it at sentence
-  boundaries into *child* parts with a one-sentence overlap. Never split
-  inside a sentence, so a condition stays with its rule. Every part repeats
-  the title.
-- **Keeping parts together:** all parts of one paragraph share a
-  `parent_id`. When retrieval finds any part, the pipeline fetches all parts
-  with the same `parent_id` (Qdrant payload filter), joins them in `part`
-  order, and passes the whole paragraph to the generator. Search uses the
-  small precise parts; the answer sees the full rule.
-- **Metadata per chunk:** stored in Qdrant next to each chunk's vector. It
-  is not embedded; it is used to cite, filter, re-join parts and debug.
+- **Two stores (parent document retriever):**
+  - **Qdrant (vector store)** holds the *children*: one vector per paragraph
+    (or part) plus the metadata below. Only children are embedded and
+    searched.
+  - **SQLite (parent store)** holds each *parent* once: the full section
+    text, keyed by `parent_id`. File `storage/parents.sqlite` (git-ignored),
+    rebuilt with the index.
+  - **At query time:** search children in Qdrant → collect their
+    `parent_id`s → remove duplicates (two paragraphs of one section count
+    once) → load each section's full text from SQLite → pass it to the
+    generator. Search on small precise paragraphs; answer from the full
+    section.
+  - **Trade-off:** the generator also sees the section's other paragraphs.
+    More context, but possibly unrelated text and more tokens; the
+    evaluation measures whether answers stay faithful.
+  - **Why a separate store, not parent text in metadata:** copying a parent
+    into every child multiplies storage (a 6 KB parent with 10 children →
+    60 KB, more than the vectors), uses Qdrant RAM, and risks stale copies
+    when a policy changes. A separate store keeps one copy. SQLite needs no
+    install and uses SQL, so moving to Postgres or Redis in production
+    changes only the connection.
+  - **Metrics:** recall@k and MRR are measured on the retrieved children
+    (before expansion), so they show search quality, not parent size.
+    Citations and faithfulness are checked against the parent text the
+    generator actually received.
+- **Metadata per child (Qdrant payload):** stored next to each child's
+  vector. The payload itself is not embedded (only the chunk text is); it is
+  used to cite, filter, re-join and debug.
 
   | Field | Example | What it holds | Why we need it |
   |---|---|---|---|
-  | `chunk_id` | `billing-refunds-p0-0` | Unique ID of this chunk | Key in the index; tests and debugging |
+  | `chunk_id` | `billing-refunds-s0-p0-0` | Unique ID: section 0, paragraph 0, part 0 | Key in the index; tests and debugging |
   | `document_id` | `billing-refunds` | Source file name | Citation in the answer: `[billing-refunds]` |
-  | `title` | `Refunds And Duplicate Payments` | Document title | Shown with the answer; prepended to the chunk text before embedding |
-  | `parent_id` | `billing-refunds-p0` | The paragraph this chunk belongs to | Re-join all parts of a long paragraph at retrieval |
-  | `part` / `parts_total` | `1` / `1` | Position of this part inside its paragraph | Join parts in the right order |
-  | `chunk_index` | `0` | Order of the chunk in the whole document | Rebuild document order; debugging |
-  | `text` | "Northstar refunds duplicate payments…" | Original paragraph text | Quote it in the answer and check faithfulness |
+  | `title` | `Refunds And Duplicate Payments` | Document title | Shown with the answer |
+  | `heading_path` | `Refunds And Duplicate Payments` | Headings above this paragraph (`A > B` when nested) | Prepended to the chunk text before embedding; precise citation in long documents |
+  | `parent_id` | `billing-refunds-s0` | The section this paragraph belongs to | Load the full section from SQLite |
+  | `paragraph_index` | `0` | Position of the paragraph inside its section | Order and debugging |
+  | `part` / `parts_total` | `0` / `1` | Part of a split long paragraph (here always 1 part) | Join parts in order |
+  | `chunk_index` | `0` | Order of the child in the whole document | Rebuild document order; debugging |
+  | `text` | "Northstar refunds duplicate payments…" | Original paragraph text | Quote it and check faithfulness |
   | `source_path` | `data/knowledge_base/billing-refunds.md` | Path of the source file | Trace an answer back to its file |
 
-  Here every paragraph fits the limit, so each parent has exactly one part
-  (22 chunks); the split path is covered by tests. Production would add
-  `version`, `effective_date`, `access_level`, `language`, `content_hash`,
-  `embedding_model`.
+  Production would add `version`, `effective_date`, `access_level`,
+  `language`, `content_hash`, `embedding_model`.
+- **Parent table (SQLite `parents`):**
+
+  | Column | Example | What it holds |
+  |---|---|---|
+  | `parent_id` (primary key) | `billing-refunds-s0` | Section ID, links to its children |
+  | `document_id` | `billing-refunds` | Source document, for citations |
+  | `title` | `Refunds And Duplicate Payments` | Document title |
+  | `heading_path` | `Refunds And Duplicate Payments` | Section heading(s) |
+  | `section_index` | `0` | Order of the section in the document |
+  | `text` | full section (all paragraphs) | Text given to the generator |
+  | `source_path` | `data/knowledge_base/billing-refunds.md` | Source file |
 
 **Result / lesson:**
 - Answers hinge on negations and exact numbers → faithfulness must check them.
@@ -138,17 +183,96 @@ numbers, constraint words, sensitive terms, injection phrases), `json`,
 
 Branch: `ingestion-and-index`
 
-- [ ] `src/ingestion.py`: paragraph chunking + parent–child split for long
-      paragraphs, metadata as decided in Phase 1
-- [ ] Retrieval expands a hit to all parts with the same `parent_id`
-- [ ] `src/embeddings.py`: embed chunks (record model name + revision)
-- [ ] Compare 2 embedding models and verify chunking with recall@k on
-      `calibration.json`
-- [ ] `src/retrieval.py`: build vector index (Qdrant local or FAISS)
-- [ ] Command to rebuild the index from source documents
-- [ ] Print chunk-count summary and one sample chunk with metadata
-- [ ] Tests: chunk metadata; a long paragraph splits only at sentence
-      boundaries and its parts share one `parent_id`
+- [x] `src/ingestion.py`: split documents into sections (parents) and
+      paragraphs (children), split long paragraphs at sentences, metadata as
+      decided in Phase 1
+- [x] `src/embeddings.py`: embed children (record model name + revision)
+- [x] `src/retrieval.py`: Qdrant local collection for children
+- [x] `src/parent_store.py`: SQLite parent store (build, get by `parent_id`)
+- [x] Retrieval: children from Qdrant → dedupe by `parent_id` → sections
+      from SQLite
+- [x] Compare the 3 embedding models already on this computer
+      (`all-MiniLM-L6-v2`, `all-mpnet-base-v2`, `multilingual-e5-small`) with
+      recall@k and MRR on `calibration.json`; no new downloads
+- [x] Choose the embedding model and set it as default:
+      **`all-mpnet-base-v2`**
+- [x] Command to rebuild the index from source documents
+- [x] Print chunk-count summary and one sample chunk with metadata
+- [x] Tests: 10 parents and 22 children with correct metadata; a long
+      paragraph splits only at sentence boundaries; every child's
+      `parent_id` exists in SQLite
+- [ ] Push branch, open and merge pull request
+
+**What we did:** Implemented the Phase 1 design as code: structure-aware
+chunking into sections and paragraphs, local embeddings, a Qdrant collection
+for the children, a SQLite table for the parents, and a retriever that
+searches children and returns whole sections. Then compared the three
+embedding models on the calibration set.
+
+**Why:** This is the retrieval foundation. Everything later (answers,
+citations, abstention, evaluation) depends on finding the right evidence.
+Measuring three models before choosing one replaces a guess with evidence.
+
+**Tools:** `sentence-transformers` 6.2.0 (loads the pinned models from the
+local Hugging Face cache), `qdrant-client` (local mode, cosine distance),
+Python `sqlite3`, `numpy`, `argparse` (command line), `pytest` with a fake
+hashing embedder (fast tests without a model).
+
+**Outputs (code in `src/`):**
+
+| File | Role |
+|---|---|
+| `config.py` | Paths, chunk limit (200 tokens), `top_k` (3), the 3 models with pinned revisions and E5 prefixes |
+| `models.py` | Records: `Parent`, `Child` (metadata), `SearchHit`, `RetrievedParent` |
+| `ingestion.py` | Load Markdown → sections (heading path) → paragraphs → sentence parts |
+| `embeddings.py` | Load a model by name + revision; count tokens with its tokenizer; embed passages and queries |
+| `retrieval.py` | `ChildIndex` (Qdrant) and `Retriever` (search → dedupe by `parent_id` → sections) |
+| `parent_store.py` | SQLite `parents` table: rebuild, get by `parent_id` |
+| `indexing.py` | Rebuild everything from the sources; rejects a chunk limit above the model limit |
+| `evaluation.py` | recall@k and MRR with written rubric |
+| `__main__.py` | Commands `index` and `compare-models` |
+| `tests/` | 30 tests: chunking, metadata, sentence-safe splitting, SQLite, Qdrant round trip, dedupe, metrics, real-model checks |
+
+Commands:
+
+```bash
+uv run python -m src index                 # rebuild Qdrant + SQLite with our model (MPNet)
+uv run python -m src index --model minilm  # same with another model: minilm | mpnet | e5
+uv run python -m src compare-models        # compare models on calibration.json
+uv run pytest tests                        # our tests
+```
+
+**Index result (our model, MPNet):** 10 parents in SQLite, 22 children in
+Qdrant, 768-dim vectors, 33–58 tokens per chunk (limit 200, model 384), no
+paragraph needed splitting. Files: `storage/parents.sqlite`, `storage/qdrant/` (git-ignored).
+
+**Model comparison (`calibration.json`, top_k = 3):**
+
+| Model | Size | Dim | Max tokens | recall@3 | MRR@3 | Lowest top score, answerable | Highest top score, must abstain | Gap |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `all-MiniLM-L6-v2` | 87 MB | 384 | 256 | 1.000 | 0.833 | 0.496 | 0.441 | +0.054 |
+| `all-mpnet-base-v2` | 418 MB | 768 | 384 | 1.000 | **1.000** | 0.495 | 0.427 | **+0.068** |
+| `multilingual-e5-small` | 470 MB | 384 | 512 | 1.000 | 1.000 | 0.855 | 0.826 | +0.029 |
+
+- *Gap* = how far the weakest answerable question scores above the
+  strongest question that must abstain. A larger gap makes a score
+  threshold easier.
+- MiniLM ranked `invoice-corrections` above `billing-refunds` for cal01
+  (the confusable pair from the data card).
+- E5 squeezes all scores into 0.77–0.90, so its threshold would be fragile.
+- All three give an unsupported subscription question (cal05) a top score
+  of 0.43–0.79 on billing text: similarity alone cannot decide abstention.
+
+**Result / lesson:**
+- **Selected model: `all-mpnet-base-v2`** (revision `e8c3b32e`), after
+  testing all three. It is best on both measures: MRR 1.000 and the largest
+  score gap (+0.068). Accepted cost: 5× larger than MiniLM, 768-dim vectors
+  (2× storage), slower; irrelevant at 22 chunks, and already cached
+  locally. Set as `DEFAULT_MODEL_KEY` in `src/config.py`.
+- Evidence is thin: 3 answerable + 3 abstain questions; one question
+  separates the models. In production we would compare on hundreds of
+  labelled questions.
+- Abstention needs more than a score threshold (Phase 3/4).
 
 ## Phase 3 — Cited question answering (Milestone 2)
 
@@ -200,11 +324,12 @@ Branch: `evaluation-report`
 
 | Decision | Options | Choice |
 |---|---|---|
-| Chunking | fixed size vs. paragraph-aware vs. semantic | Paragraph = chunk, title prepended; long paragraphs split at sentences into parts |
-| Related parts | none vs. parent–child | Shared `parent_id`; retrieving one part expands to the whole paragraph |
-| Chunk metadata | minimal vs. production fields | 8 fields, see Phase 1 metadata table |
-| Embedding model | `all-MiniLM-L6-v2` or other | |
-| Vector backend | Qdrant local vs. FAISS | |
+| Chunking | fixed size vs. structure-aware vs. semantic | Structure-aware: section → paragraph → sentence parts; semantic rejected after test |
+| Parent / child | parent = paragraph vs. parent = section | Parent = section (here the whole document), child = paragraph |
+| Parent store | parent text in metadata vs. separate store (SQLite, Postgres, Redis) | Separate SQLite store: one copy per parent, no install, same SQL as Postgres |
+| Chunk metadata | minimal vs. production fields | 10 fields per child + `parents` table, see Phase 1 |
+| Embedding model | `all-MiniLM-L6-v2`, `all-mpnet-base-v2`, `multilingual-e5-small` (all cached locally) | **`all-mpnet-base-v2`**, selected after comparing all three on calibration: MRR 1.000, gap +0.068 |
+| Vector backend | Qdrant local vs. FAISS | Qdrant local: stores metadata (payload) and filters by it; FAISS stores vectors only |
 | Abstention rule | score threshold, margin, keyword/applicability check | |
 | Generation | extractive only vs. + LLM provider | |
 | Relevance / faithfulness | deterministic rubric vs. LLM judge | |
@@ -222,6 +347,11 @@ Updated after every phase. Grouped for the presentation.
 | Testing | `pytest` | Automated tests | 0 |
 | Reference stack | Sentence Transformers `all-MiniLM-L6-v2`, Qdrant local | Embeddings and vector search in the reference solution | 0 |
 | Data analysis | Python `re`, `statistics`, Jaccard similarity | Corpus profiling | 1 |
+| Parent store | SQLite (Python `sqlite3`) | Full section text per `parent_id` | 2 |
+| Embeddings | `sentence-transformers` 6.2.0; **selected model `all-mpnet-base-v2`** (compared with MiniLM and multilingual E5; pinned revisions, local cache) | Turn chunks and questions into vectors | 2 |
+| Vector database | Qdrant local mode (`qdrant-client`), cosine distance | Store and search child vectors + metadata | 2 |
+| Command line | Python `argparse` | `index` and `compare-models` commands | 2 |
+| Test double | Fake hashing embedder | Fast tests without loading a model | 2 |
 
 ## Timeline
 
@@ -237,3 +367,9 @@ One line per step, in order. This is the story of the presentation.
 | 6 | 2026-12-09 | Documented data findings and design implications | docs/data-card.md |
 | 7 | 2026-12-09 | Decided chunking (one per paragraph) and chunk metadata | WORKFLOW.md design decisions |
 | 8 | 2026-12-09 | Tested semantic chunking; rejected it, chose paragraph + parent–child split | CHALLENGES.md entry |
+| 9 | 2026-12-09 | Chose a separate SQLite parent store over parent text in metadata | WORKFLOW.md design decisions |
+| 10 | 2026-12-09 | Changed parent level: parent = section (here the document), child = paragraph | WORKFLOW.md design decisions |
+| 11 | 2026-12-09 | Implemented chunking, embeddings, Qdrant children, SQLite parents, retriever | `src/`, 30 tests |
+| 12 | 2026-12-09 | Built the index: 10 parents, 22 children | `storage/` |
+| 13 | 2026-12-09 | Compared 3 local embedding models on calibration | Model comparison table |
+| 14 | 2026-12-10 | Selected `all-mpnet-base-v2` as our embedding model; rebuilt the index with it | `src/config.py` default |
