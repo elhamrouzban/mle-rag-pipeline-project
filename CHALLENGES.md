@@ -25,6 +25,28 @@ Copy this block for each new challenge.
 
 <!-- Add new entries below this line, newest first. -->
 
+### 2026-12-09 — Chunking by meaning can split a rule from its condition
+
+- **Area:** ingestion
+- **Status:** solved (decision; implementation in Phase 2)
+- **Problem:** We wanted to chunk by meaning, not just by blank lines. A
+  semantic-chunking test (split where neighbouring sentences are least
+  similar, MiniLM) placed breaks wrongly: in `billing-refunds` it would cut
+  between "Northstar refunds duplicate payments…" and "The requester must
+  provide the invoice number… within 30 calendar days", separating the rule
+  from its condition.
+- **Cause:** Single sentences are too short for a stable similarity signal.
+  Sentence similarity at real paragraph breaks was 0.57 and 0.08 in
+  `billing-refunds`, 0.48 and 0.22 in `retrieved-content-safety`; inside
+  paragraphs it was 0.30–0.45. So one real break per document looked *more*
+  similar than the text inside paragraphs.
+- **Solution:** Paragraph chunking (authors already group one rule per
+  paragraph); paragraphs over the token limit split at sentence boundaries
+  into parts linked by `parent_id` and expanded back together at retrieval.
+  Details: WORKFLOW.md, Phase 1 decisions.
+- **Lesson:** "Semantic" chunking is not automatically better. Use document
+  structure first, measure alternatives, and keep related pieces linked.
+
 ### 2026-12-09 — Reference answer relevance 0.962, not 1.000 (q09)
 
 - **Area:** evaluation

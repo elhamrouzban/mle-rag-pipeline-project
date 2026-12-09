@@ -4,7 +4,8 @@ Step-by-step plan and record of building the Northstar RAG assistant. Tick
 each box when done. Each phase is built on its own branch and merged with a
 pull request.
 
-This file is also the source for the final presentation. Every finished phase
+This file is also the source for the final presentation, so every decision
+is described here in full (not only referenced). Every finished phase
 records **what was done, why, which tools were used, what was produced, and
 what we learned**, in order. The [Tools used](#tools-used) table and the
 [Timeline](#timeline) at the end collect everything in one place.
@@ -93,12 +94,35 @@ numbers, constraint words, sensitive terms, injection phrases), `json`,
 - **Chunk text:** document title + paragraph, e.g.
   `Refunds And Duplicate Payments` + paragraph text, so every chunk knows its
   topic.
-- **Metadata per chunk:** `chunk_id` (`billing-refunds-0`), `document_id`
-  (`billing-refunds`, used for citations), `title`, `chunk_index` (position
-  in the document), `text`, `source_path`.
-- **Long documents (production):** split paragraphs over the embedding
-  model's token limit at sentence boundaries, 300–400 tokens with ~10–15 %
-  overlap and the heading repeated in each piece.
+- **Long paragraphs (parent–child):** a paragraph is the *parent*. If
+  title + paragraph exceeds the embedding limit (MiniLM: 256 tokens, counted
+  with the model's own tokenizer; target ≤ 200), split it at sentence
+  boundaries into *child* parts with a one-sentence overlap. Never split
+  inside a sentence, so a condition stays with its rule. Every part repeats
+  the title.
+- **Keeping parts together:** all parts of one paragraph share a
+  `parent_id`. When retrieval finds any part, the pipeline fetches all parts
+  with the same `parent_id` (Qdrant payload filter), joins them in `part`
+  order, and passes the whole paragraph to the generator. Search uses the
+  small precise parts; the answer sees the full rule.
+- **Metadata per chunk:** stored in Qdrant next to each chunk's vector. It
+  is not embedded; it is used to cite, filter, re-join parts and debug.
+
+  | Field | Example | What it holds | Why we need it |
+  |---|---|---|---|
+  | `chunk_id` | `billing-refunds-p0-0` | Unique ID of this chunk | Key in the index; tests and debugging |
+  | `document_id` | `billing-refunds` | Source file name | Citation in the answer: `[billing-refunds]` |
+  | `title` | `Refunds And Duplicate Payments` | Document title | Shown with the answer; prepended to the chunk text before embedding |
+  | `parent_id` | `billing-refunds-p0` | The paragraph this chunk belongs to | Re-join all parts of a long paragraph at retrieval |
+  | `part` / `parts_total` | `1` / `1` | Position of this part inside its paragraph | Join parts in the right order |
+  | `chunk_index` | `0` | Order of the chunk in the whole document | Rebuild document order; debugging |
+  | `text` | "Northstar refunds duplicate payments…" | Original paragraph text | Quote it in the answer and check faithfulness |
+  | `source_path` | `data/knowledge_base/billing-refunds.md` | Path of the source file | Trace an answer back to its file |
+
+  Here every paragraph fits the limit, so each parent has exactly one part
+  (22 chunks); the split path is covered by tests. Production would add
+  `version`, `effective_date`, `access_level`, `language`, `content_hash`,
+  `embedding_model`.
 
 **Result / lesson:**
 - Answers hinge on negations and exact numbers → faithfulness must check them.
@@ -114,15 +138,17 @@ numbers, constraint words, sensitive terms, injection phrases), `json`,
 
 Branch: `ingestion-and-index`
 
-- [ ] `src/ingestion.py`: implement paragraph chunking with the metadata
-      decided in Phase 1
+- [ ] `src/ingestion.py`: paragraph chunking + parent–child split for long
+      paragraphs, metadata as decided in Phase 1
+- [ ] Retrieval expands a hit to all parts with the same `parent_id`
 - [ ] `src/embeddings.py`: embed chunks (record model name + revision)
 - [ ] Compare 2 embedding models and verify chunking with recall@k on
       `calibration.json`
 - [ ] `src/retrieval.py`: build vector index (Qdrant local or FAISS)
 - [ ] Command to rebuild the index from source documents
 - [ ] Print chunk-count summary and one sample chunk with metadata
-- [ ] Tests: chunk metadata
+- [ ] Tests: chunk metadata; a long paragraph splits only at sentence
+      boundaries and its parts share one `parent_id`
 
 ## Phase 3 — Cited question answering (Milestone 2)
 
@@ -174,8 +200,9 @@ Branch: `evaluation-report`
 
 | Decision | Options | Choice |
 |---|---|---|
-| Chunking | fixed size vs. paragraph/heading aware; size and overlap | One chunk per paragraph, title prepended, no overlap (to confirm in Phase 2) |
-| Chunk metadata | minimal vs. production fields | `chunk_id`, `document_id`, `title`, `chunk_index`, `text`, `source_path` |
+| Chunking | fixed size vs. paragraph-aware vs. semantic | Paragraph = chunk, title prepended; long paragraphs split at sentences into parts |
+| Related parts | none vs. parent–child | Shared `parent_id`; retrieving one part expands to the whole paragraph |
+| Chunk metadata | minimal vs. production fields | 8 fields, see Phase 1 metadata table |
 | Embedding model | `all-MiniLM-L6-v2` or other | |
 | Vector backend | Qdrant local vs. FAISS | |
 | Abstention rule | score threshold, margin, keyword/applicability check | |
@@ -209,3 +236,4 @@ One line per step, in order. This is the story of the presentation.
 | 5 | 2026-12-09 | Profiled the corpus automatically | scripts/profile_corpus.py |
 | 6 | 2026-12-09 | Documented data findings and design implications | docs/data-card.md |
 | 7 | 2026-12-09 | Decided chunking (one per paragraph) and chunk metadata | WORKFLOW.md design decisions |
+| 8 | 2026-12-09 | Tested semantic chunking; rejected it, chose paragraph + parent–child split | CHALLENGES.md entry |
