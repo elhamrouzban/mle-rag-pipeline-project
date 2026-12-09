@@ -1,0 +1,110 @@
+"""Command line entry point.
+
+    uv run python -m src index [--model minilm|mpnet|e5]
+    uv run python -m src compare-models
+"""
+
+import argparse
+import json
+import statistics
+from collections import Counter
+from dataclasses import asdict
+
+from .config import (
+    DEFAULT_MODEL_KEY,
+    EMBEDDING_MODELS,
+    EVALUATION_DIR,
+    PARENT_DB_PATH,
+    QDRANT_PATH,
+    TOP_K,
+)
+from .embeddings import SentenceTransformerEmbedder
+from .evaluation import load_cases, recall_at_k, reciprocal_rank
+from .indexing import build_index
+
+
+def cmd_index(args: argparse.Namespace) -> None:
+    """Rebuild the persistent index and show what was stored."""
+
+    spec = EMBEDDING_MODELS[args.model]
+    embedder = SentenceTransformerEmbedder(spec)
+    built = build_index(embedder, qdrant_path=QDRANT_PATH, parent_db_path=PARENT_DB_PATH)
+    try:
+        index, store = built.retriever.index, built.retriever.parents
+        print(f"Model: {spec.name} @ {spec.revision[:8]} "
+              f"(dim {embedder.dimension}, max {embedder.max_seq_length} tokens)")
+        print(f"Parents (sections) in SQLite: {store.count()}  -> {PARENT_DB_PATH}")
+        print(f"Children (chunks) in Qdrant:  {index.count()}  -> {QDRANT_PATH}")
+        tokens = [embedder.count_tokens(c.embedding_text) for c in built.children]
+        print(f"Tokens per chunk: min {min(tokens)}, median {statistics.median(tokens)}, max {max(tokens)}")
+        print("Chunks per document:")
+        for doc_id, n in sorted(Counter(c.document_id for c in built.children).items()):
+            print(f"  {doc_id}: {n}")
+        print("Sample child (Qdrant payload):")
+        print(json.dumps(built.children[0].payload(), indent=2))
+        print("Its parent (SQLite row):")
+        print(json.dumps(asdict(store.get_many([built.children[0].parent_id])[0]), indent=2))
+    finally:
+        built.close()
+
+
+def cmd_compare(args: argparse.Namespace) -> None:
+    """Compare embedding models on the calibration set (never on the final set)."""
+
+    cases = load_cases(EVALUATION_DIR / "calibration.json")
+    answerable = [c for c in cases if not c.should_abstain]
+    abstain = [c for c in cases if c.should_abstain]
+    rows = []
+    for key in args.models:
+        spec = EMBEDDING_MODELS[key]
+        embedder = SentenceTransformerEmbedder(spec, local_files_only=True)
+        built = build_index(embedder)  # in memory
+        try:
+            per_case = {}
+            for case in cases:
+                hits = built.retriever.search_children(case.question, args.top_k)
+                per_case[case.id] = (hits, case)
+            recall = statistics.mean(
+                recall_at_k(per_case[c.id][0], c.expected_sources) for c in answerable
+            )
+            mrr = statistics.mean(
+                reciprocal_rank(per_case[c.id][0], c.expected_sources) for c in answerable
+            )
+            min_supported = min(per_case[c.id][0][0].score for c in answerable)
+            max_unsupported = max(per_case[c.id][0][0].score for c in abstain)
+            rows.append((key, spec.name, recall, mrr, min_supported, max_unsupported))
+            print(f"\n== {key}: {spec.name}")
+            for case in cases:
+                hits = per_case[case.id][0]
+                label = "abstain" if case.should_abstain else ",".join(case.expected_sources)
+                docs = ", ".join(f"{h.child.document_id}({h.score:.2f})" for h in hits)
+                print(f"  {case.id} [{label}] -> {docs}")
+        finally:
+            built.close()
+
+    print(f"\n| Model | recall@{args.top_k} | MRR@{args.top_k} | lowest top score, answerable | "
+          "highest top score, must abstain | gap |")
+    print("|---|---:|---:|---:|---:|---:|")
+    for key, name, recall, mrr, lo, hi in rows:
+        print(f"| `{name}` | {recall:.3f} | {mrr:.3f} | {lo:.3f} | {hi:.3f} | {lo - hi:+.3f} |")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(prog="python -m src")
+    sub = parser.add_subparsers(required=True)
+
+    p_index = sub.add_parser("index", help="Rebuild Qdrant + SQLite from the documents")
+    p_index.add_argument("--model", choices=EMBEDDING_MODELS, default=DEFAULT_MODEL_KEY)
+    p_index.set_defaults(func=cmd_index)
+
+    p_cmp = sub.add_parser("compare-models", help="Compare embedding models on calibration")
+    p_cmp.add_argument("--models", nargs="+", choices=EMBEDDING_MODELS, default=list(EMBEDDING_MODELS))
+    p_cmp.add_argument("--top-k", type=int, default=TOP_K)
+    p_cmp.set_defaults(func=cmd_compare)
+
+    args = parser.parse_args()
+    args.func(args)
+
+
+if __name__ == "__main__":
+    main()
