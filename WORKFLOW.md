@@ -1,7 +1,13 @@
 # Project Workflow
 
-Step-by-step plan for building the Northstar RAG assistant. Tick each box when
-done. Each phase is built on its own branch and merged with a pull request.
+Step-by-step plan and record of building the Northstar RAG assistant. Tick
+each box when done. Each phase is built on its own branch and merged with a
+pull request.
+
+This file is also the source for the final presentation. Every finished phase
+records **what was done, why, which tools were used, what was produced, and
+what we learned**, in order. The [Tools used](#tools-used) table and the
+[Timeline](#timeline) at the end collect everything in one place.
 
 ## Phase 0 — Setup ✅
 
@@ -10,6 +16,29 @@ done. Each phase is built on its own branch and merged with a pull request.
 - [x] `uv sync` and `cp .env.example .env`
 - [x] Run the reference solution once to see the expected behaviour
 
+**What we did:** Created our own GitHub repository from the course template,
+connected the local folder to it, installed all dependencies, and ran the
+reference solution end to end (index, two questions, both evaluations, tests).
+
+**Why:** A real project starts from a reproducible environment and a known
+baseline. Running the reference first shows what "working" looks like before
+we build our own version.
+
+**Tools:** Git + GitHub (version control, remotes `origin` / `upstream`),
+`uv` (Python package and environment manager), Python 3.13, `.env` file for
+configuration, Claude Code (AI coding assistant), `pytest` (test runner).
+
+**Outputs:**
+- [CLAUDE.md](CLAUDE.md) — project rules for the AI assistant.
+- [CHALLENGES.md](CHALLENGES.md) — log of problems and how they were solved.
+- This workflow file.
+
+**Result / lesson:** Reference reaches recall@3 = 1.000, decision accuracy =
+1.000, 89 tests pass. But answer relevance was 0.962, not the documented 1.000:
+the scorer counted "authentication tokens" as missing "authentication token".
+Lesson: a literal word-matching metric can punish a correct answer — always
+read the answer behind a low score (see CHALLENGES.md).
+
 ## Phase 1 — Explore the data
 
 Branch: `explore-data`
@@ -17,6 +46,41 @@ Branch: `explore-data`
 - [x] Automated corpus profile: `scripts/profile_corpus.py`
 - [x] Data card with findings and design implications: [docs/data-card.md](docs/data-card.md)
 - [x] Profile evaluation sets (coverage, multi-source, abstain cases)
+
+**What we did:** Wrote a script that automatically analyses every document and
+both question sets, and wrote the findings down in a data card.
+
+**Why:** Before building a chatbot you must understand its data. A real
+company may have 100,000 documents, so nobody reads them by hand — a script
+profiles them. The findings then drive design decisions (chunking, threshold,
+safety). This is standard industry practice, not an assignment requirement.
+
+**Tools:** Python standard library only — `re` (regular expressions for
+numbers, constraint words, sensitive terms, injection phrases), `json`,
+`statistics`, `itertools`, `collections`, `argparse`; **Jaccard similarity**
+(shared-vocabulary overlap) to find confusable documents.
+
+**Outputs:**
+- [scripts/profile_corpus.py](scripts/profile_corpus.py) — the profiling tool.
+  Checks per document: size and structure, metadata, numbers and deadlines,
+  constraint words (*never, must, cannot*), sensitive terms (password, API
+  key, passport…), prompt-injection phrases, cross-references; plus document
+  similarity pairs and evaluation-set coverage. Prints only; changes nothing.
+  Run: `uv run python scripts/profile_corpus.py`
+- [docs/data-card.md](docs/data-card.md) — the written report on the data:
+  inventory, findings, design implications, and what changes at production
+  scale.
+
+**Result / lesson:**
+- Each paragraph is one complete rule → chunk by paragraph.
+- Answers hinge on negations and exact numbers → faithfulness must check them.
+- No policy on subscriptions or pricing, but related words exist → main
+  false-answer risk; similarity alone is not enough.
+- The corpus contains a real injection string → must be filtered.
+- Calibration set has only 6 questions → any threshold is weakly supported.
+- At 100,000 documents the same idea needs bigger tools: batch/parallel
+  reading, MinHash for near-duplicates, Microsoft Presidio for personal data,
+  PDF/OCR parsing, results stored in a database.
 
 ## Phase 2 — Corpus and index (Milestone 1)
 
@@ -83,3 +147,30 @@ Branch: `evaluation-report`
 | Abstention rule | score threshold, margin, keyword/applicability check | |
 | Generation | extractive only vs. + LLM provider | |
 | Relevance / faithfulness | deterministic rubric vs. LLM judge | |
+
+## Tools used
+
+Updated after every phase. Grouped for the presentation.
+
+| Category | Tool | Used for | Phase |
+|---|---|---|---|
+| Version control | Git, GitHub | History, branches, pull requests | 0 |
+| Environment | `uv`, Python 3.13 | Dependencies and virtual environment | 0 |
+| Configuration | `.env` / `python-dotenv` | Settings and API keys kept out of Git | 0 |
+| AI assistant | Claude Code | Pair-programming and documentation | 0– |
+| Testing | `pytest` | Automated tests | 0 |
+| Data analysis | Python `re`, `statistics`, Jaccard similarity | Corpus profiling | 1 |
+| Reference stack | Sentence Transformers `all-MiniLM-L6-v2`, Qdrant local | Embeddings and vector search in the reference solution | 0 |
+
+## Timeline
+
+One line per step, in order. This is the story of the presentation.
+
+| # | Date | Step | Output |
+|---:|---|---|---|
+| 1 | 2026-12-09 | Created repo from template, connected to GitHub | `origin` remote |
+| 2 | 2026-12-09 | Wrote project rules and challenge log | CLAUDE.md, CHALLENGES.md |
+| 3 | 2026-12-09 | Planned the project in phases | WORKFLOW.md |
+| 4 | 2026-12-09 | Installed environment, ran reference solution | Baseline metrics; q09 scoring issue found |
+| 5 | 2026-12-09 | Profiled the corpus automatically | scripts/profile_corpus.py |
+| 6 | 2026-12-09 | Documented data findings and design implications | docs/data-card.md |

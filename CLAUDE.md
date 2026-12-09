@@ -67,6 +67,19 @@ environment.
 - Log every notable problem met during the project in
   [CHALLENGES.md](CHALLENGES.md), using its entry template, newest first.
 
+## Documentation after every phase
+
+WORKFLOW.md is the source for the final presentation. After finishing each
+phase (or any notable step), update:
+
+1. [WORKFLOW.md](WORKFLOW.md):
+   - tick the phase checkboxes;
+   - add the phase record: **What we did, Why, Tools, Outputs, Result / lesson**;
+   - add new tools to the **Tools used** table;
+   - add the steps to the **Timeline** table, in order.
+2. [README.md](README.md), if setup, commands, or project structure changed.
+3. [CHALLENGES.md](CHALLENGES.md), if a challenge or problem came up.
+
 ## Personal rules
 
 <!-- Add your own rules here. -->
