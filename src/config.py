@@ -15,9 +15,18 @@ STORAGE_DIR = PROJECT_ROOT / "storage"
 QDRANT_PATH = STORAGE_DIR / "qdrant"
 PARENT_DB_PATH = STORAGE_DIR / "parents.sqlite"
 
+# FROZEN 2026-12-10 (Phase 4) from calibration.json only, before questions.json
+# was ever run: TOP_K, search mode and weights, re-ranker, evidence thresholds,
+# extractive sentences, LLM provider/model/temperature/seed. Evidence:
+# reports/calibration.md (`uv run python -m src calibrate`). Do not re-tune
+# these on questions.json.
+
 # Chunk size is chosen from the content, then checked against the model limit.
 # 200 tokens fits every candidate model (MiniLM 256, MPNet 384, E5 512).
 CHUNK_MAX_TOKENS = 200
+# recall@k and MRR are 1.0 at k = 1, 3 and 5 on calibration, so k is set by
+# principle: 3 leaves room for a second relevant document; 5 adds noise and
+# narrows the re-rank gap (strongest must-abstain 0.000 -> 0.020).
 TOP_K = 3
 
 # Search: "dense" (meaning), "lexical" (BM25 keywords) or "hybrid" (both,
