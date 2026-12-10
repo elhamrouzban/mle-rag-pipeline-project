@@ -39,11 +39,13 @@ def test_child_metadata_is_complete_and_consistent(corpus):
         assert child.text and child.title
 
 
-def test_parent_contains_all_its_children_in_order(corpus):
+def test_parent_contains_all_its_clean_children_in_order(corpus):
     parents, children = corpus
     for parent in parents:
         own = [c for c in children if c.parent_id == parent.parent_id]
-        assert parent.text == "\n\n".join(c.text for c in own)
+        clean = [c for c in own if not c.injection_detected]
+        assert parent.text == "\n\n".join(c.text for c in clean)
+        assert parent.quarantined_paragraphs == len(own) - len(clean)
         assert [c.paragraph_index for c in own] == list(range(len(own)))
 
 

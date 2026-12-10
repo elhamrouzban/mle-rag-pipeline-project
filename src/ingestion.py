@@ -8,6 +8,12 @@ Structure-aware chunking, three levels:
 * Child  = paragraph. Embedded and searched.
 * A paragraph whose heading + text exceeds ``max_tokens`` is split at sentence
   boundaries into parts with a one-sentence overlap. Sentences are never cut.
+
+Index-time safety scan: every paragraph is checked for prompt injection.
+A flagged paragraph stays in the index as a child marked
+``injection_detected=True`` (so a search hit can be blocked and logged), but
+it is left out of its parent's text, so parent expansion can never bring the
+injected text back to the generator.
 """
 
 import re
@@ -17,6 +23,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .config import PROJECT_ROOT
+from .injection import detect_injection
+from .sanitize import sanitize_text
 from .models import Child, Parent
 
 TokenCounter = Callable[[str], int]
@@ -45,7 +53,8 @@ def load_documents(source_dir: Path) -> list[Document]:
 
     documents = []
     for path in sorted(source_dir.glob("*.md")):
-        text = path.read_text(encoding="utf-8").strip()
+        # Layer 0: normalise Unicode, drop invisible characters and HTML comments.
+        text = sanitize_text(path.read_text(encoding="utf-8")).strip()
         first = text.splitlines()[0] if text else ""
         match = HEADING.match(first)
         if not match or len(match.group(1)) != 1:
@@ -149,6 +158,7 @@ def chunk_document(
     chunk_index = 0
     for s_idx, (heading_path, paragraphs) in enumerate(split_sections(document.text)):
         parent_id = f"{document.document_id}-s{s_idx}"
+        flagged = [bool(detect_injection(p)) for p in paragraphs]
         parents.append(
             Parent(
                 parent_id=parent_id,
@@ -156,8 +166,9 @@ def chunk_document(
                 title=document.title,
                 heading_path=heading_path,
                 section_index=s_idx,
-                text="\n\n".join(paragraphs),
+                text="\n\n".join(p for p, bad in zip(paragraphs, flagged) if not bad),
                 source_path=document.source_path,
+                quarantined_paragraphs=sum(flagged),
             )
         )
         for p_idx, paragraph in enumerate(paragraphs):
@@ -176,6 +187,7 @@ def chunk_document(
                         chunk_index=chunk_index,
                         text=part_text,
                         source_path=document.source_path,
+                        injection_detected=flagged[p_idx],
                     )
                 )
                 chunk_index += 1

@@ -22,6 +22,25 @@ class BuiltIndex:
         self.retriever.parents.close()
 
 
+def open_index(embedder: Embedder, qdrant_path: Path, parent_db_path: Path) -> Retriever:
+    """Open an index built earlier by ``build_index`` (no re-chunking, no re-embedding).
+
+    The query must be embedded with the same model as the stored chunks.
+    """
+
+    if not qdrant_path.exists() or not parent_db_path.exists():
+        raise FileNotFoundError("No index found. Run: uv run python -m src index")
+    index = ChildIndex(embedder.dimension, qdrant_path)
+    stored_dim = index.stored_dimension()
+    if stored_dim != embedder.dimension:
+        index.close()
+        raise ValueError(
+            f"Index vectors have {stored_dim} dimensions, model gives {embedder.dimension}. "
+            "Rebuild the index with the same model."
+        )
+    return Retriever(embedder, index, ParentStore(parent_db_path))
+
+
 def build_index(
     embedder: Embedder,
     source_dir: Path = KNOWLEDGE_BASE_DIR,

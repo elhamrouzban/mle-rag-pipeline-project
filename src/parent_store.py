@@ -17,13 +17,14 @@ CREATE TABLE parents (
     title         TEXT NOT NULL,
     heading_path  TEXT NOT NULL,
     section_index INTEGER NOT NULL,
-    text          TEXT NOT NULL,
-    source_path   TEXT NOT NULL
+    text          TEXT NOT NULL,   -- clean text: injection paragraphs removed
+    source_path   TEXT NOT NULL,
+    quarantined_paragraphs INTEGER NOT NULL DEFAULT 0
 )
 """
 COLUMNS = (
     "parent_id", "document_id", "title", "heading_path",
-    "section_index", "text", "source_path",
+    "section_index", "text", "source_path", "quarantined_paragraphs",
 )
 
 

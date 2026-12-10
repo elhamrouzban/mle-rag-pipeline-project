@@ -143,6 +143,16 @@ recorded phase by phase in [WORKFLOW.md](WORKFLOW.md).
 uv run python -m src index                 # rebuild Qdrant + SQLite from data/knowledge_base, print summary
 uv run python -m src index --model minilm  # use another embedding model: minilm | mpnet | e5
 uv run python -m src compare-models        # compare embedding models on calibration.json
+uv run python -m src compare-search        # compare dense, BM25 and hybrid search on calibration.json
+uv run python -m src compare-rerank        # hybrid with vs. without re-ranking on calibration.json
+uv run python -m src calibrate-evidence    # choose step-5 thresholds on calibration.json (midpoint rule)
+uv run python -m src check-probes          # run our own probe questions with the frozen thresholds
+uv run python -m src ask "<question>"      # cited answer or abstention (full pipeline)
+uv run python -m src ask "<question>" --extractive   # force the no-key generator
+uv run python -m src ask "<question>" --provider ollama   # local LLM, no key
+uv run python -m src search "<question>"   # input guard + top-3 chunks (hybrid search)
+uv run python -m src search "<question>" --mode dense   # or: lexical | hybrid
+uv run python -m src search "<question>" --no-rerank    # skip the cross-encoder re-ranking
 uv run pytest tests                        # run our tests
 ```
 
@@ -150,10 +160,64 @@ Our embedding model is `sentence-transformers/all-mpnet-base-v2`, selected
 after comparing it with `all-MiniLM-L6-v2` and `multilingual-e5-small` on the
 calibration set (see WORKFLOW.md, Phase 2).
 
-Embedding models are loaded from the local Hugging Face cache
-(`~/.cache/huggingface`), pinned to the revisions in
-[src/config.py](src/config.py). If a model is missing, the `index` command
-downloads it once. Generated files go to `storage/` (git-ignored).
+### Answer generation: no key or LLM
+
+`ask` runs the full pipeline and prints the answer with `[document-id]`
+citations, or an abstention.
+
+- **No API key (default):** the deterministic extractive generator quotes
+  the two policy sentences closest to the question. Works offline.
+- **With an LLM:** set `LLM_PROVIDER` and the matching key in `.env`
+  (`groq`, `mistral`, `openai`, `google` or `openrouter`; see
+  `.env.example`). Keys live only in `.env`, which is git-ignored. If the
+  provider fails or its answer cites a document that was not retrieved,
+  the extractive generator answers instead.
+- **Local LLM, no key:** with [Ollama](https://ollama.com) running and the
+  model pulled (`ollama pull qwen3.5:9b`, ~7.6 GB), use
+  `ask --provider ollama` or set `LLM_PROVIDER=ollama` in `.env`
+  (`OLLAMA_MODEL` selects another model). Nothing leaves the computer;
+  about 5–9 s per answer on a laptop.
+
+### Model setup (required once)
+
+Models are not stored in this repository. They live in the local Hugging
+Face cache (`~/.cache/huggingface`), shared by all projects on the computer,
+pinned to the revisions in [src/config.py](src/config.py). Keyword search
+(BM25) needs no model.
+
+| Model | Size | Needed for |
+|---|---:|---|
+| `sentence-transformers/all-mpnet-base-v2` (our model) | ~420 MB | **required:** `index`, `search`, `compare-search`, real-model tests |
+| `sentence-transformers/all-MiniLM-L6-v2` | ~90 MB | optional: `compare-models` only (also used by `solution/`) |
+| `intfloat/multilingual-e5-small` | ~470 MB | optional: `compare-models` only |
+| `cross-encoder/ms-marco-MiniLM-L6-v2` (our re-ranker) | ~88 MB | **required:** `search` (unless `--no-rerank`), `compare-rerank`, real re-ranker tests |
+
+Download our model once (needs internet), then build the index:
+
+```bash
+uv run python -m src index    # downloads all-mpnet-base-v2 if missing, then builds storage/
+```
+
+Download the re-ranker once, **only the files it needs** (a plain
+`snapshot_download` also fetches ONNX, OpenVINO, Flax and PyTorch copies,
+about 850 MB):
+
+```bash
+uv run python -c "from huggingface_hub import snapshot_download; snapshot_download('cross-encoder/ms-marco-MiniLM-L6-v2', revision='233902d25c440f23af6f7d6e94d2946bac0bee0a', allow_patterns=['config.json', 'model.safetensors', 'tokenizer.json', 'tokenizer_config.json', 'vocab.txt', 'special_tokens_map.json'])"
+```
+
+After that everything runs offline: `search`, `compare-search`,
+`compare-rerank` and `compare-models` only read the cache and never download. If the model is
+missing they stop with an error; run `index` first.
+
+**Tests:** most tests use a small fake embedder and run anywhere without a
+model. The tests in [tests/test_real_model.py](tests/test_real_model.py) use
+the real model: if it is not in the cache, pytest reports them as
+**skipped** (not run, reason `embedding model not cached`), not as failed.
+A "skipped" result therefore means "model missing", not "code broken".
+
+Generated files (Qdrant index, SQLite parent store) go to `storage/`
+(git-ignored); rebuild them with `index`.
 
 ## Reference Solution
 

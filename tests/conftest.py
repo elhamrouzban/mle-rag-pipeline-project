@@ -43,3 +43,26 @@ class FakeEmbedder:
 @pytest.fixture
 def fake_embedder() -> FakeEmbedder:
     return FakeEmbedder()
+
+
+class FakeReranker:
+    """Share of the question's words found in the text: deterministic, no model.
+
+    Only for plumbing tests (order, top-k, which hits reach the re-ranker).
+    """
+
+    def __init__(self) -> None:
+        self.seen: list[str] = []  # texts that were scored
+
+    def score(self, question: str, texts: list[str]) -> list[float]:
+        self.seen.extend(texts)
+        words = set(re.findall(r"[a-z0-9]+", question.lower()))
+        return [
+            len(words & set(re.findall(r"[a-z0-9]+", t.lower()))) / (len(words) or 1)
+            for t in texts
+        ]
+
+
+@pytest.fixture
+def fake_reranker() -> FakeReranker:
+    return FakeReranker()

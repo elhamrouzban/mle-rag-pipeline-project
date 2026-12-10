@@ -2,10 +2,17 @@
 
     uv run python -m src index [--model minilm|mpnet|e5]
     uv run python -m src compare-models
+    uv run python -m src compare-search
+    uv run python -m src compare-rerank
+    uv run python -m src calibrate-evidence
+    uv run python -m src check-probes
+    uv run python -m src ask "<question>" [--extractive] [--provider ollama]
+    uv run python -m src search "<question>" [--mode dense|lexical|hybrid] [--no-rerank]
 """
 
 import argparse
 import json
+import logging
 import statistics
 from collections import Counter
 from dataclasses import asdict
@@ -14,13 +21,25 @@ from .config import (
     DEFAULT_MODEL_KEY,
     EMBEDDING_MODELS,
     EVALUATION_DIR,
+    EVIDENCE_MIN_COSINE,
+    EVIDENCE_MIN_RERANK,
     PARENT_DB_PATH,
+    PROBES_PATH,
     QDRANT_PATH,
+    RERANK,
+    RERANK_CANDIDATES,
+    SEARCH_MODE,
+    SEARCH_MODES,
     TOP_K,
 )
 from .embeddings import SentenceTransformerEmbedder
 from .evaluation import load_cases, recall_at_k, reciprocal_rank
-from .indexing import build_index
+from .evidence import best_scores, midpoint_threshold
+from .indexing import build_index, open_index
+from .generation import ExtractiveGenerator
+from .llm import llm_from_env
+from .pipeline import answer, filter_injected, search
+from .reranker import CrossEncoderReranker, rerank
 
 
 def cmd_index(args: argparse.Namespace) -> None:
@@ -37,6 +56,9 @@ def cmd_index(args: argparse.Namespace) -> None:
         print(f"Children (chunks) in Qdrant:  {index.count()}  -> {QDRANT_PATH}")
         tokens = [embedder.count_tokens(c.embedding_text) for c in built.children]
         print(f"Tokens per chunk: min {min(tokens)}, median {statistics.median(tokens)}, max {max(tokens)}")
+        flagged = [c.chunk_id for c in built.children if c.injection_detected]
+        print(f"Injection scan: {len(flagged)} chunk(s) flagged and left out of parent text"
+              + (f": {', '.join(flagged)}" if flagged else ""))
         print("Chunks per document:")
         for doc_id, n in sorted(Counter(c.document_id for c in built.children).items()):
             print(f"  {doc_id}: {n}")
@@ -62,7 +84,8 @@ def cmd_compare(args: argparse.Namespace) -> None:
         try:
             per_case = {}
             for case in cases:
-                hits = built.retriever.search_children(case.question, args.top_k)
+                # Model comparison is dense-only: it measures the embedding model itself.
+                hits = built.retriever.search_children(case.question, args.top_k, mode="dense")
                 per_case[case.id] = (hits, case)
             recall = statistics.mean(
                 recall_at_k(per_case[c.id][0], c.expected_sources) for c in answerable
@@ -89,6 +112,197 @@ def cmd_compare(args: argparse.Namespace) -> None:
         print(f"| `{name}` | {recall:.3f} | {mrr:.3f} | {lo:.3f} | {hi:.3f} | {lo - hi:+.3f} |")
 
 
+def cmd_compare_search(args: argparse.Namespace) -> None:
+    """Compare dense, BM25 and hybrid search on the calibration set (never on the final set)."""
+
+    cases = load_cases(EVALUATION_DIR / "calibration.json")
+    answerable = [c for c in cases if not c.should_abstain]
+    abstain = [c for c in cases if c.should_abstain]
+    spec = EMBEDDING_MODELS[DEFAULT_MODEL_KEY]
+    built = build_index(SentenceTransformerEmbedder(spec, local_files_only=True))  # in memory
+    rows = []
+    try:
+        for mode in args.modes:
+            hits = {c.id: built.retriever.search_children(c.question, args.top_k, mode) for c in cases}
+            # Evidence strength = best cosine among the top-k (what a threshold would see).
+            best = {cid: max((h.cosine for h in hs), default=0.0) for cid, hs in hits.items()}
+            recall = statistics.mean(recall_at_k(hits[c.id], c.expected_sources) for c in answerable)
+            mrr = statistics.mean(reciprocal_rank(hits[c.id], c.expected_sources) for c in answerable)
+            lo = min(best[c.id] for c in answerable)
+            hi = max(best[c.id] for c in abstain)
+            rows.append((mode, recall, mrr, lo, hi))
+            print(f"\n== {mode}")
+            for case in cases:
+                label = "abstain" if case.should_abstain else ",".join(case.expected_sources)
+                docs = ", ".join(f"{h.child.document_id}({h.cosine:.2f})" for h in hits[case.id])
+                print(f"  {case.id} [{label}] -> {docs}")
+    finally:
+        built.close()
+
+    print(f"\nModel: {spec.name}. Scores in brackets and below are cosine similarity.")
+    print(f"| Search | recall@{args.top_k} | MRR@{args.top_k} | lowest best cosine, answerable | "
+          "highest best cosine, must abstain | gap |")
+    print("|---|---:|---:|---:|---:|---:|")
+    for mode, recall, mrr, lo, hi in rows:
+        print(f"| {mode} | {recall:.3f} | {mrr:.3f} | {lo:.3f} | {hi:.3f} | {lo - hi:+.3f} |")
+
+
+def cmd_compare_rerank(args: argparse.Namespace) -> None:
+    """Hybrid search with and without re-ranking, on calibration only."""
+
+    cases = load_cases(EVALUATION_DIR / "calibration.json")
+    answerable = [c for c in cases if not c.should_abstain]
+    abstain = [c for c in cases if c.should_abstain]
+    spec = EMBEDDING_MODELS[DEFAULT_MODEL_KEY]
+    reranker = CrossEncoderReranker()
+    built = build_index(SentenceTransformerEmbedder(spec, local_files_only=True))  # in memory
+    try:
+        plain = {c.id: filter_injected(built.retriever.search_children(c.question, args.top_k))[0]
+                 for c in cases}
+        wide = {c.id: filter_injected(built.retriever.search_children(c.question, args.candidates))[0]
+                for c in cases}
+        reranked = {c.id: rerank(c.question, wide[c.id], reranker, args.top_k) for c in cases}
+    finally:
+        built.close()
+
+    for case in cases:
+        label = "abstain" if case.should_abstain else ",".join(case.expected_sources)
+        docs = ", ".join(f"{h.child.document_id}(r{h.rerank_score:.3f} c{h.cosine:.2f})"
+                         for h in reranked[case.id])
+        print(f"  {case.id} [{label}] -> {docs}")
+
+    def best(hits, attr):
+        return max((getattr(h, attr) for h in hits), default=0.0)
+
+    print(f"\n| Pipeline | recall@{args.top_k} | MRR@{args.top_k} | evidence score | "
+          "lowest best, answerable | highest best, must abstain | gap |")
+    print("|---|---:|---:|---|---:|---:|---:|")
+    for name, runs, attr in [
+        ("hybrid", plain, "cosine"),
+        (f"hybrid {args.candidates} -> re-rank -> {args.top_k}", reranked, "cosine"),
+        (f"hybrid {args.candidates} -> re-rank -> {args.top_k}", reranked, "rerank_score"),
+    ]:
+        recall = statistics.mean(recall_at_k(runs[c.id], c.expected_sources) for c in answerable)
+        mrr = statistics.mean(reciprocal_rank(runs[c.id], c.expected_sources) for c in answerable)
+        lo = min(best(runs[c.id], attr) for c in answerable)
+        hi = max(best(runs[c.id], attr) for c in abstain)
+        print(f"| {name} | {recall:.3f} | {mrr:.3f} | {attr} | {lo:.3f} | {hi:.3f} | {lo - hi:+.3f} |")
+
+
+def _run_pipeline(cases, min_cosine=0.0, min_rerank=0.0):
+    """Full steps 1-5 (re-ranking on) for each case, on an in-memory index."""
+
+    spec = EMBEDDING_MODELS[DEFAULT_MODEL_KEY]
+    reranker = CrossEncoderReranker()
+    built = build_index(SentenceTransformerEmbedder(spec, local_files_only=True))
+    try:
+        return {c.id: search(c.question, built.retriever, reranker=reranker,
+                             min_cosine=min_cosine, min_rerank=min_rerank) for c in cases}
+    finally:
+        built.close()
+
+
+def cmd_calibrate_evidence(args: argparse.Namespace) -> None:
+    """Choose the step-5 thresholds on calibration.json only (midpoint rule)."""
+
+    cases = load_cases(EVALUATION_DIR / "calibration.json")
+    results = _run_pipeline(cases)
+    best = {cid: best_scores(r.hits) for cid, r in results.items()}
+    print("| Case | Must abstain | Best cosine | Best re-rank |\n|---|---|---:|---:|")
+    for c in cases:
+        cos, rr = best[c.id]
+        print(f"| {c.id} | {c.should_abstain} | {cos:.3f} | {rr:.3f} |")
+    answerable = [c.id for c in cases if not c.should_abstain]
+    abstain = [c.id for c in cases if c.should_abstain]
+    for i, name in enumerate(("cosine", "re-rank")):
+        t = midpoint_threshold([best[c][i] for c in answerable], [best[c][i] for c in abstain])
+        print(f"Threshold {name}: {t}  (weakest answerable "
+              f"{min(best[c][i] for c in answerable):.3f}, strongest abstain "
+              f"{max(best[c][i] for c in abstain):.3f})")
+    print("Freeze these values in src/config.py before running questions.json.")
+
+
+def cmd_check_probes(args: argparse.Namespace) -> None:
+    """Diagnosis on our own probe questions with the frozen thresholds (no tuning)."""
+
+    cases = load_cases(PROBES_PATH)
+    results = _run_pipeline(cases, EVIDENCE_MIN_COSINE, EVIDENCE_MIN_RERANK)
+    print(f"Thresholds: cosine {EVIDENCE_MIN_COSINE}, re-rank {EVIDENCE_MIN_RERANK}")
+    print("| Probe | Question | Expected | Decision | Top document | Best cosine | Best re-rank | OK |")
+    print("|---|---|---|---|---|---:|---:|---|")
+    right = {True: 0, False: 0}
+    for c in cases:
+        r = results[c.id]
+        ev = r.evidence
+        answered = ev.enough
+        ok = answered != c.should_abstain and (
+            c.should_abstain or r.hits[0].child.document_id in c.expected_sources)
+        right[c.should_abstain] += ok
+        top = r.hits[0].child.document_id if r.hits else "-"
+        expected = "abstain" if c.should_abstain else ",".join(c.expected_sources)
+        print(f"| {c.id} | {c.question} | {expected} | {ev.status.value} | {top} | "
+              f"{ev.best_cosine:.3f} | {ev.best_rerank:.3f} | {'yes' if ok else 'NO'} |")
+    n_ans = sum(not c.should_abstain for c in cases)
+    n_abs = len(cases) - n_ans
+    print(f"\nAnswerable answered from the right document: {right[False]}/{n_ans}")
+    print(f"Must-abstain abstained: {right[True]}/{n_abs}")
+
+
+def cmd_ask(args: argparse.Namespace) -> None:
+    """Answer one question with citations, or abstain (full pipeline)."""
+
+    embedder = SentenceTransformerEmbedder(EMBEDDING_MODELS[DEFAULT_MODEL_KEY], local_files_only=True)
+    retriever = open_index(embedder, QDRANT_PATH, PARENT_DB_PATH)
+    try:
+        extractive = ExtractiveGenerator(embedder)
+        llm = None if args.extractive else llm_from_env(args.provider)
+        generator = llm or extractive
+        reranker = CrossEncoderReranker() if RERANK else None
+        result = answer(args.question, retriever, generator, reranker=reranker, fallback=extractive)
+        print(f"Mode: {result.mode or '-'}  Status: {result.status}"
+              + (f"  Reason: {result.reason}" if result.reason else ""))
+        if result.evidence_ids:
+            print(f"Evidence: {', '.join(result.evidence_ids)}")
+        print(f"\n{result.text}")
+    finally:
+        retriever.index.close()
+        retriever.parents.close()
+
+
+def cmd_search(args: argparse.Namespace) -> None:
+    """Run steps 1-2 (input guard, search) on one question against the stored index."""
+
+    spec = EMBEDDING_MODELS[DEFAULT_MODEL_KEY]  # must match the model the index was built with
+    retriever = open_index(
+        SentenceTransformerEmbedder(spec, local_files_only=True), QDRANT_PATH, PARENT_DB_PATH
+    )
+    try:
+        reranker = CrossEncoderReranker() if args.rerank else None
+        result = search(args.question, retriever, args.top_k, args.mode, reranker)
+        guard = result.guard
+        redacted = ", ".join(guard.redactions) or "none"
+        print(f"Guard: {guard.status.value}  redacted: {redacted}")
+        if not result.searched:
+            print(f"Reply (no search): {guard.reply}")
+            return
+        print(f"Question sent to search: {guard.question}")
+        print(f"Search mode: {args.mode}  (rank score: "
+              f"{ {'dense': 'cosine', 'lexical': 'BM25', 'hybrid': 'RRF'}[args.mode] })")
+        print(f"Re-ranking: {'on, ' + str(RERANK_CANDIDATES) + ' candidates' if reranker else 'off'}")
+        for rank, hit in enumerate(result.hits, 1):
+            rr = f"rerank {hit.rerank_score:.3f}  " if hit.rerank_score is not None else ""
+            print(f"{rank}. {rr}score {hit.score:.3f}  cosine {hit.cosine:.3f}  "
+                  f"{hit.child.chunk_id}  ({hit.child.heading_path})")
+        for hit in result.blocked:
+            print(f"BLOCKED (prompt injection): {hit.child.chunk_id}  cosine {hit.cosine:.3f}")
+        ev = result.evidence
+        print(f"Evidence: {ev.status.value}  (best cosine {ev.best_cosine or 0:.3f} vs "
+              f"{EVIDENCE_MIN_COSINE}, best re-rank {ev.best_rerank or 0:.3f} vs {EVIDENCE_MIN_RERANK})")
+    finally:
+        retriever.index.close()
+        retriever.parents.close()
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="python -m src")
     sub = parser.add_subparsers(required=True)
@@ -102,6 +316,38 @@ def main() -> None:
     p_cmp.add_argument("--top-k", type=int, default=TOP_K)
     p_cmp.set_defaults(func=cmd_compare)
 
+    p_cs = sub.add_parser("compare-search", help="Compare dense, BM25 and hybrid on calibration")
+    p_cs.add_argument("--modes", nargs="+", choices=SEARCH_MODES, default=list(SEARCH_MODES))
+    p_cs.add_argument("--top-k", type=int, default=TOP_K)
+    p_cs.set_defaults(func=cmd_compare_search)
+
+    p_cr = sub.add_parser("compare-rerank", help="Hybrid with vs. without re-ranking on calibration")
+    p_cr.add_argument("--top-k", type=int, default=TOP_K)
+    p_cr.add_argument("--candidates", type=int, default=RERANK_CANDIDATES)
+    p_cr.set_defaults(func=cmd_compare_rerank)
+
+    p_ce = sub.add_parser("calibrate-evidence", help="Choose step-5 thresholds on calibration")
+    p_ce.set_defaults(func=cmd_calibrate_evidence)
+
+    p_pr = sub.add_parser("check-probes", help="Run own probe questions with frozen thresholds")
+    p_pr.set_defaults(func=cmd_check_probes)
+
+    p_ask = sub.add_parser("ask", help="Answer a question with citations, or abstain")
+    p_ask.add_argument("question")
+    p_ask.add_argument("--extractive", action="store_true",
+                       help="use the deterministic generator even if an API key is set")
+    p_ask.add_argument("--provider", help="override LLM_PROVIDER from .env, e.g. ollama")
+    p_ask.set_defaults(func=cmd_ask)
+
+    p_search = sub.add_parser("search", help="Input guard + search for one question")
+    p_search.add_argument("question")
+    p_search.add_argument("--top-k", type=int, default=TOP_K)
+    p_search.add_argument("--mode", choices=SEARCH_MODES, default=SEARCH_MODE)
+    p_search.add_argument("--rerank", action=argparse.BooleanOptionalAction, default=RERANK,
+                          help="cross-encoder re-ranking (default on; --no-rerank to skip)")
+    p_search.set_defaults(func=cmd_search)
+
+    logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
     args = parser.parse_args()
     args.func(args)
 
