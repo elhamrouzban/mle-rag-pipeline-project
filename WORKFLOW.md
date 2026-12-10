@@ -1077,16 +1077,138 @@ already serves it). No LM Studio, no GGUF files.
 - Cost: ~5–9 s per answered question on this laptop, against < 1 s for
   extractive.
 
-## Phase 4 — Calibration
+## Phase 4 — Calibration ✅
 
-Branch: `calibration`
+Branch: `calibration` (started from `retrieval-and-generation`, whose pull
+request is still open)
 
-- [ ] Run `calibration.json` with several `top_k` / threshold values
-- [ ] Choose settings, record the evidence for the choice
-- [ ] **Freeze** settings in config before touching `questions.json`
-  (done early for the step-5 evidence thresholds: cosine 0.461, re-rank
+- [x] Run `calibration.json` with several `top_k` / threshold values
+- [x] Choose settings, record the evidence for the choice
+- [x] **Freeze** settings in config before touching `questions.json`
+  (the step-5 evidence thresholds were frozen early: cosine 0.461, re-rank
   0.462, re-frozen 2026-12-10 after Step 5b; first freeze 0.442 / 0.472;
   see Phase 3, Steps 5 and 5b)
+- [x] Metric code with written rubrics (`src/evaluation.py`), shared with
+  Phase 5
+
+**What we did**
+
+1. **One scoring code for both runs.** `src/evaluation.py` now scores a
+   full pipeline answer, not only search results. The same functions score
+   calibration (Phase 4) and the final questions (Phase 5), so both runs
+   follow one rubric. For this, every `Answer` now also keeps the ranked
+   document ids it searched (`retrieved`) and the evidence it gave the
+   generator (`evidence`).
+2. **Rubric for every metric** (deterministic, no model as judge; also in
+   the module docstring):
+
+   | Metric | Counted on | Rubric |
+   |---|---|---|
+   | recall@k | supported questions | share of expected documents among the top-k children kept after safety filter and re-ranking |
+   | MRR@k | supported questions | 1 / rank of the first child from an expected document; 0 if none in the top k |
+   | Decision accuracy | all questions | supported → must answer; unsupported → must abstain (or be stopped by the input guard). Also reported per side |
+   | Answer relevance | supported questions | share of the question's `required_terms` found literally in the answer (case and spacing ignored); a false abstention scores 0. A key-fact check, not a semantic judge: a correct paraphrase scores lower |
+   | Citation correctness | answered supported questions | the answer cites at least one expected document (citations outside the evidence are already rejected by the pipeline) |
+   | Faithfulness (literal) | answered questions | every cited piece (text before each `[id]`) appears word for word in that document's evidence. Used for extractive answers |
+   | Faithfulness (manual) | answered LLM questions | a reviewer checks each claim against the cited evidence: faithful if every fact, number and term is stated there (paraphrase allowed, no added facts). LLM answers paraphrase, so the literal check would wrongly fail them; the code marks them "needs review" and does not aggregate a score |
+
+3. **`calibrate` command** (`uv run python -m src calibrate`). On
+   `calibration.json` only, it:
+   - **A.** runs search + safety filter + re-ranking at `top_k` 1, 3 and 5
+     with thresholds off, and reports recall@k, MRR@k and the score gap
+     (weakest answerable vs. strongest must-abstain);
+   - **B.** runs the full pipeline with the frozen settings, once per
+     generation mode (extractive, local LLM), with a per-question table;
+   - **C.** writes a summary table;
+   - writes everything to `reports/calibration.md` (the evidence the
+     final report needs).
+4. **Reproducibility of the LLM:** added `seed: 0` next to
+   `temperature: 0` for Ollama, then ran the LLM twice to check.
+5. **Freeze:** recorded the frozen settings in `src/config.py` (a FROZEN
+   header with the date and the evidence file) and below.
+
+**Results (calibration.json, 6 questions: 3 supported, 3 must abstain)**
+
+A. `top_k` sweep (no threshold):
+
+| top_k | recall@k | MRR@k | cosine: weakest answerable / strongest abstain | midpoint | re-rank: weakest answerable / strongest abstain | midpoint |
+|---:|---:|---:|---|---:|---|---:|
+| 1 | 1.000 | 1.000 | 0.495 / 0.427 | 0.461 | 0.924 / 0.000 | 0.462 |
+| 3 | 1.000 | 1.000 | 0.495 / 0.427 | 0.461 | 0.924 / 0.000 | 0.462 |
+| 5 | 1.000 | 1.000 | 0.495 / 0.427 | 0.461 | 0.924 / 0.020 | 0.472 |
+
+C. Full pipeline with frozen settings:
+
+| Generation | Decision accuracy | recall@3 | MRR | Answer relevance | Citation correctness | Faithfulness |
+|---|---:|---:|---:|---:|---:|---|
+| extractive | 1.000 (6/6) | 1.000 | 1.000 | 0.667 | 1.000 | 1.000 (literal) |
+| `llm ollama/qwen3.5:9b` | 1.000 (6/6) | 1.000 | 1.000 | 0.833 | 1.000 | 3/3 by manual review |
+
+Where points were lost:
+
+- **Extractive cal03: relevance 0.** It quoted the "60 requests per
+  minute" and "`429`" sentences, not the "exponential backoff" one
+  (the known sentence-choice weakness, see CHALLENGES).
+- **LLM cal02: relevance 0.5.** It said "open a support ticket from the
+  registered email address" but left out "identity verification". The
+  answer is true but incomplete.
+- **Manual faithfulness review of the 3 LLM answers:** every claim is in
+  the cited document (checked against `billing-refunds`, `account-mfa`,
+  `technical-api-limits`); no added facts.
+
+**LLM repeatability check:** two runs with `temperature 0` and `seed 0`
+gave the same text for cal01 and cal02 but a **different wording for
+cal03** (run 1: "...should wait and retry using exponential backoff.
+Repeated immediate requests increase load..."; run 2: "...should wait and
+retry using exponential backoff to avoid increasing load. The API accepts
+60 requests per minute..."). Both are correct, cite the same document and
+get the same scores. So the LLM run is **not bit-for-bit reproducible**;
+the extractive run is. Consequence for Phase 5: save every raw answer of
+the final run to a file and review exactly that text (see CHALLENGES).
+
+**Frozen settings (2026-12-10, before `questions.json` was ever run)**
+
+| Setting | Value | Chosen how |
+|---|---|---|
+| Embedding model | `sentence-transformers/all-mpnet-base-v2` @ `e8c3b32e` | Phase 2 comparison on calibration |
+| Chunking | one child per paragraph, max 200 tokens; parent = section | Phase 1–2, from the content |
+| Search | hybrid (dense + BM25), 10 candidates each, weighted RRF dense 1.0 / BM25 0.5 | Phase 3, Steps 2b and 5b (principle, not tuned) |
+| Safety filter | drop children flagged `injection_detected` | Phase 3, Step 3 |
+| Re-ranker | `cross-encoder/ms-marco-MiniLM-L6-v2` @ `233902d2`, 10 candidates → 3, cosine order if no score ≥ 0.5 | Phase 3, Steps 4 and 5b |
+| `top_k` | **3** | recall and MRR are 1.0 at 1, 3 and 5, so set by principle: 1 leaves no room for a second relevant document; 5 adds noise and narrows the re-rank gap (strongest must-abstain 0.000 → 0.020) |
+| Evidence thresholds | abstain when cosine < **0.461** and re-rank < **0.462** | midpoint rule on calibration at `top_k` 3 (Steps 5 and 5b) |
+| Extractive generator | 2 sentences, MPNet similarity, reading order | Phase 3, Step 7 |
+| LLM generator | Ollama `qwen3.5:9b`, temperature 0, seed 0, reasoning off, max 512 tokens | Phase 3, Step 7b; seed added here |
+| Generation modes evaluated | **both**: extractive = deterministic baseline (rule 7); local LLM = main system | below |
+
+**Why evaluate both generation modes:** the brief requires a deterministic
+no-key path, and the extractive mode is fully reproducible and has an
+automatic faithfulness check. The LLM writes better answers (relevance
+0.833 vs. 0.667) but is not bit-for-bit reproducible and needs manual
+faithfulness review. Reporting both shows what the LLM adds and what it
+costs, instead of hiding one behind the other.
+
+**Tools:** `src/evaluation.py` (own metric code, plain Python),
+`calibrate` command (`argparse`), Ollama `qwen3.5:9b`, `pytest`
+(8 new scoring tests).
+
+**Outputs:** `src/evaluation.py` (end-to-end scoring + rubric),
+`Answer.retrieved` / `Answer.evidence`, `calibrate` command,
+`reports/calibration.md`, FROZEN header in `src/config.py`, `seed` for
+Ollama; 302 tests pass.
+
+**Result / lesson:** On calibration both modes make every decision right
+and cite the right document; the difference is answer quality (the LLM
+finds the key fact more often). The calibration set is too small to pick
+`top_k` from the numbers, so it was chosen by principle and the reason is
+written down. A temperature of 0 does not make a local LLM reproducible:
+keep the raw answers of every evaluated run.
+
+**Production view:** a real support bot would have hundreds of labelled
+questions per topic, a held-out test set refreshed regularly, a semantic
+relevance metric (e.g. an LLM judge whose own accuracy is measured against
+human labels), automated faithfulness (NLI or a judge model), and several
+runs per setting to report the spread of LLM scores, not one number.
 
 ## Phase 5 — Evaluation and report (Milestone 3)
 
@@ -1127,7 +1249,9 @@ Branch: `evaluation-report`
 | Generation | extractive only vs. + LLM provider | Both: extractive (MPNet sentence selection) as default and fallback; optional LLM from `.env` with JSON `applies` flag; output check on citations. See Phase 3, Step 7 |
 | LLM for live runs | hosted API (key) vs. local model | Local `qwen3.5:9b` via Ollama, thinking off: no key, data stays local; hosted providers still supported. See Phase 3, Step 7b |
 | Applicability check | separate step (key terms, NLI) vs. inside the generator | Inside the generator (LLM `applies` flag); extractive relies on step 5. See Phase 3, Step 6 |
-| Relevance / faithfulness | deterministic rubric vs. LLM judge | |
+| Relevance / faithfulness | deterministic rubric vs. LLM judge | Deterministic: relevance = literal `required_terms` coverage; faithfulness = literal support for extractive, manual review with a written rubric for LLM answers. See Phase 4 |
+| `top_k` | 1, 3, 5 | 3: all equal on calibration, chosen by principle. See Phase 4 |
+| Generation mode evaluated | extractive only vs. LLM only vs. both | Both: extractive = reproducible baseline, local LLM = main system. See Phase 4 |
 
 ## Tools used
 
@@ -1155,6 +1279,7 @@ Updated after every phase. Grouped for the presentation.
 | Evidence threshold | plain Python, midpoint calibration rule; own probe set (`data/probes/probes.json`) | Abstain when evidence is weak; diagnose the rule on own questions | 3 |
 | Generation | LangChain `init_chat_model` (Groq, Mistral, OpenAI, Google, OpenRouter), `python-dotenv`; MPNet for extractive sentence choice | Cited answers; optional LLM, deterministic fallback | 3 |
 | Local LLM | **Ollama** 0.40 with **`qwen3.5:9b`** (local, no key), OpenAI-compatible endpoint via `langchain-openai`, thinking off | LLM answers without sending data off the computer | 3 |
+| Evaluation | `src/evaluation.py` (own deterministic metrics: recall@k, MRR, decision accuracy, required-term relevance, citation correctness, literal faithfulness), `calibrate` command | Score calibration and final runs with one rubric | 4 |
 | Text normalisation | Python `unicodedata` (NFKC, categories Cf/Cc), look-alike letter map (production: Unicode TS #39 confusables) | Remove hidden characters and comments before detection | 3 |
 
 ## Timeline
@@ -1189,3 +1314,7 @@ One line per step, in order. This is the story of the presentation.
 | 24 | 2026-12-10 | Weighted RRF (BM25 0.5) and re-ranker fallback; re-froze thresholds from calibration; right document first on 10/10 probes | `src/config.py`, 3 tests |
 | 25 | 2026-12-10 | Merged applicability into generation; built extractive + optional LLM generator, citation check and `ask` command | `src/generation.py`, `src/llm.py`, 29 tests |
 | 26 | 2026-12-10 | Found local Ollama model `qwen3.5:9b`; added `ollama` provider (thinking off); live answers on calibration all correct | `src/llm.py`, 1 test |
+| 27 | 2026-12-10 | Pushed Phase 3 branch; started Phase 4 branch `calibration` | `origin/retrieval-and-generation` |
+| 28 | 2026-12-10 | Wrote end-to-end metrics with rubrics; added `calibrate` command | `src/evaluation.py`, 8 tests |
+| 29 | 2026-12-10 | Ran calibration: `top_k` sweep and full pipeline in both modes; checked LLM repeatability (not reproducible) | `reports/calibration.md` |
+| 30 | 2026-12-10 | Froze all settings; chose to evaluate both generation modes | `src/config.py` FROZEN header |

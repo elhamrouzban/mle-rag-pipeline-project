@@ -38,9 +38,10 @@ PROVIDERS = {
     # Local model via Ollama (OpenAI-compatible API). Qwen3.5 "thinks" before
     # answering (about 1,350 hidden tokens, ~2 min on this laptop);
     # reasoning_effort "none" turns that off (~50 tokens, ~8 s, same answer).
+    # seed + temperature 0 (set below) make repeated runs give the same text.
     "ollama": Provider(None, "OLLAMA_MODEL", "qwen3.5:9b", "openai",
                        "http://localhost:11434/v1", timeout=120,
-                       extra={"reasoning_effort": "none"}),
+                       extra={"reasoning_effort": "none", "seed": 0}),
 }
 
 

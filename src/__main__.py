@@ -6,6 +6,7 @@
     uv run python -m src compare-rerank
     uv run python -m src calibrate-evidence
     uv run python -m src check-probes
+    uv run python -m src calibrate [--providers extractive ollama]
     uv run python -m src ask "<question>" [--extractive] [--provider ollama]
     uv run python -m src search "<question>" [--mode dense|lexical|hybrid] [--no-rerank]
 """
@@ -25,6 +26,7 @@ from .config import (
     EVIDENCE_MIN_RERANK,
     PARENT_DB_PATH,
     PROBES_PATH,
+    PROJECT_ROOT,
     QDRANT_PATH,
     RERANK,
     RERANK_CANDIDATES,
@@ -33,7 +35,7 @@ from .config import (
     TOP_K,
 )
 from .embeddings import SentenceTransformerEmbedder
-from .evaluation import load_cases, recall_at_k, reciprocal_rank
+from .evaluation import load_cases, recall_at_k, reciprocal_rank, score_case, summarize
 from .evidence import best_scores, midpoint_threshold
 from .indexing import build_index, open_index
 from .generation import ExtractiveGenerator
@@ -248,6 +250,98 @@ def cmd_check_probes(args: argparse.Namespace) -> None:
     print(f"Must-abstain abstained: {right[True]}/{n_abs}")
 
 
+def _fmt(value) -> str:
+    if value is None:
+        return "-"
+    if isinstance(value, bool):
+        return "yes" if value else "NO"
+    return f"{value:.3f}"
+
+
+def cmd_calibrate(args: argparse.Namespace) -> None:
+    """Phase 4: score settings on calibration.json only and write the evidence."""
+
+    cases = load_cases(EVALUATION_DIR / "calibration.json")
+    answerable = [c for c in cases if not c.should_abstain]
+    abstain = [c for c in cases if c.should_abstain]
+    embedder = SentenceTransformerEmbedder(EMBEDDING_MODELS[DEFAULT_MODEL_KEY], local_files_only=True)
+    reranker = CrossEncoderReranker()
+    built = build_index(embedder)  # in memory, same documents and settings as storage/
+    out = ["# Calibration results (calibration.json only)", "",
+           "Written by `uv run python -m src calibrate`. questions.json was not run.", ""]
+    try:
+        # A. top_k sweep: retrieval quality and score gap at each k (thresholds off).
+        out += ["## A. top_k sweep (search, safety filter, re-ranking; no threshold)", "",
+                "| top_k | recall@k | MRR@k | cosine: weakest answerable / strongest abstain | "
+                "midpoint | re-rank: weakest answerable / strongest abstain | midpoint |",
+                "|---:|---:|---:|---|---:|---|---:|"]
+        for k in args.top_ks:
+            runs = {c.id: search(c.question, built.retriever, top_k=k, reranker=reranker,
+                                 min_cosine=0.0, min_rerank=0.0) for c in cases}
+            best = {cid: best_scores(r.hits) for cid, r in runs.items()}
+            recall = statistics.mean(recall_at_k(runs[c.id].hits, c.expected_sources) for c in answerable)
+            mrr = statistics.mean(reciprocal_rank(runs[c.id].hits, c.expected_sources) for c in answerable)
+            cells = []
+            for i in (0, 1):
+                lo = min(best[c.id][i] for c in answerable)
+                hi = max(best[c.id][i] for c in abstain)
+                try:
+                    mid = f"{midpoint_threshold([lo], [hi]):.3f}"
+                except ValueError:
+                    mid = "no gap"
+                cells += [f"{lo:.3f} / {hi:.3f}", mid]
+            out.append(f"| {k} | {recall:.3f} | {mrr:.3f} | {' | '.join(cells)} |")
+
+        # B. Full pipeline with the frozen settings, per generation mode.
+        out += ["", f"## B. Full pipeline, frozen settings (top_k {TOP_K}, thresholds cosine "
+                f"{EVIDENCE_MIN_COSINE} / re-rank {EVIDENCE_MIN_RERANK})", ""]
+        extractive = ExtractiveGenerator(embedder)
+        summary_rows = []
+        for name in args.providers:
+            generator = extractive if name == "extractive" else llm_from_env(name)
+            if generator is None:
+                out += [f"### {name}: skipped (no API key in .env)", ""]
+                continue
+            rows = [score_case(c, answer(c.question, built.retriever, generator, reranker=reranker,
+                                         fallback=extractive), TOP_K) for c in cases]
+            s = summarize(rows)
+            summary_rows.append((generator.mode, s))
+            out += [f"### {generator.mode}", "",
+                    "| Case | Expected | Status | Mode used | Retrieved | Decision | Recall | RR | "
+                    "Relevance | Citation | Literal support | Answer |",
+                    "|---|---|---|---|---|---|---:|---:|---:|---|---|---|"]
+            for r in rows:
+                a = r.answer
+                expected = "abstain" if r.case.should_abstain else ",".join(r.case.expected_sources)
+                text = a.text.replace("|", "\\|").replace("\n", " ")
+                out.append(
+                    f"| {r.case.id} | {expected} | {a.status}{' (' + a.reason + ')' if a.reason else ''} | "
+                    f"{a.mode or '-'} | {', '.join(a.retrieved[:TOP_K]) or '-'} | "
+                    f"{_fmt(r.decision_correct)} | {_fmt(r.recall)} | {_fmt(r.reciprocal_rank)} | "
+                    f"{_fmt(r.relevance)} | {_fmt(r.citation_correct)} | {_fmt(r.faithful)} | {text} |")
+            out.append("")
+        out += ["## C. Summary", "",
+                "| Generation | Decision accuracy | Answered when supported | Abstained when unsupported | "
+                "recall@k | MRR | Answer relevance | Citation correctness | Faithfulness (literal) |",
+                "|---|---:|---:|---:|---:|---:|---:|---:|---|"]
+        for mode, s in summary_rows:
+            faith = (_fmt(s.faithfulness) if s.faithfulness is not None
+                     else f"manual review ({s.needs_review} answers)")
+            out.append(f"| {mode} | {_fmt(s.decision_accuracy)} | {_fmt(s.answered_when_supported)} | "
+                       f"{_fmt(s.abstained_when_unsupported)} | {_fmt(s.recall)} | {_fmt(s.mrr)} | "
+                       f"{_fmt(s.relevance)} | {_fmt(s.citation_correctness)} | {faith} |")
+    finally:
+        built.close()
+
+    text = "\n".join(out) + "\n"
+    print(text)
+    if args.write:
+        path = PROJECT_ROOT / "reports" / "calibration.md"
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        print(f"Written to {path.relative_to(PROJECT_ROOT)}")
+
+
 def cmd_ask(args: argparse.Namespace) -> None:
     """Answer one question with citations, or abstain (full pipeline)."""
 
@@ -331,6 +425,14 @@ def main() -> None:
 
     p_pr = sub.add_parser("check-probes", help="Run own probe questions with frozen thresholds")
     p_pr.set_defaults(func=cmd_check_probes)
+
+    p_cal = sub.add_parser("calibrate", help="Phase 4: score settings on calibration only")
+    p_cal.add_argument("--top-ks", nargs="+", type=int, default=[1, 3, 5])
+    p_cal.add_argument("--providers", nargs="+", default=["extractive", "ollama"],
+                       help="'extractive' and/or LLM providers from src/llm.py")
+    p_cal.add_argument("--no-write", dest="write", action="store_false",
+                       help="print only; do not write reports/calibration.md")
+    p_cal.set_defaults(func=cmd_calibrate)
 
     p_ask = sub.add_parser("ask", help="Answer a question with citations, or abstain")
     p_ask.add_argument("question")

@@ -23,4 +23,4 @@ def test_local_ollama_needs_no_key_and_disables_thinking(monkeypatch):
     monkeypatch.delenv("OLLAMA_MODEL", raising=False)
     llm = llm_from_env("ollama")  # builds the client only; no network call
     assert llm is not None and llm.mode == "llm ollama/qwen3.5:9b"
-    assert PROVIDERS["ollama"].extra == {"reasoning_effort": "none"}
+    assert PROVIDERS["ollama"].extra == {"reasoning_effort": "none", "seed": 0}
