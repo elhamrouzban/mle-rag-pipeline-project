@@ -25,6 +25,21 @@ Copy this block for each new challenge.
 
 <!-- Add new entries below this line, newest first. -->
 
+### 2026-12-10 — Redaction mistook an invoice number for a phone number
+
+- **Area:** safety (input guard)
+- **Status:** solved
+- **Problem:** The first phone-number rule redacted "Invoice 2026-00123" to
+  "Invoice [PHONE]". The assistant would lose the invoice number the
+  billing policies require.
+- **Cause:** The rule accepted any 9+ character run of digits, spaces and
+  dashes. Invoice numbers, dates and order numbers look the same.
+- **Solution:** A phone number must start with `+` or `0` and contain at
+  least 8 digits. Tests now cover policy numbers (`429`, `30 calendar
+  days`, invoice and order numbers) and every evaluation question.
+- **Lesson:** Redaction has two failure modes: missing a secret, and
+  destroying useful data. Test both, with realistic non-secret numbers.
+
 ### 2026-12-09 — Similarity scores cannot separate answerable from unanswerable questions
 
 - **Area:** embeddings / threshold

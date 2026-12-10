@@ -40,14 +40,15 @@ the scorer counted "authentication tokens" as missing "authentication token".
 Lesson: a literal word-matching metric can punish a correct answer — always
 read the answer behind a low score (see CHALLENGES.md).
 
-## Phase 1 — Explore the data
+## Phase 1 — Explore the data ✅
 
 Branch: `explore-data`
 
 - [x] Automated corpus profile: `scripts/profile_corpus.py`
 - [x] Data card with findings and design implications: [docs/data-card.md](docs/data-card.md)
 - [x] Profile evaluation sets (coverage, multi-source, abstain cases)
-- [ ] Push branch, open and merge pull request
+- [x] Push branch and merge into `main` (fast-forward; no PR because the
+      GitHub CLI `gh` is not installed)
 
 **What we did:** Wrote a script that automatically analyses every document and
 both question sets, and wrote the findings down in a data card.
@@ -179,7 +180,7 @@ numbers, constraint words, sensitive terms, injection phrases), `json`,
   reading, MinHash for near-duplicates, Microsoft Presidio for personal data,
   PDF/OCR parsing, results stored in a database.
 
-## Phase 2 — Corpus and index (Milestone 1)
+## Phase 2 — Corpus and index (Milestone 1) ✅
 
 Branch: `ingestion-and-index`
 
@@ -201,7 +202,8 @@ Branch: `ingestion-and-index`
 - [x] Tests: 10 parents and 22 children with correct metadata; a long
       paragraph splits only at sentence boundaries; every child's
       `parent_id` exists in SQLite
-- [ ] Push branch, open and merge pull request
+- [x] Push branch and merge into `main` (fast-forward; no PR because the
+      GitHub CLI `gh` is not installed)
 
 **What we did:** Implemented the Phase 1 design as code: structure-aware
 chunking into sections and paragraphs, local embeddings, a Qdrant collection
@@ -278,17 +280,63 @@ paragraph needed splitting. Files: `storage/parents.sqlite`, `storage/qdrant/` (
 
 Branch: `retrieval-and-generation`
 
+Retrieval pipeline: `question → 1. input guard → 2. search children →
+3. safety filter → 4. re-ranking (optional) → 5. evidence threshold →
+6. applicability check → 7. children → parents → generator or abstain`.
+
+- [x] Step 1 — Input guard (`src/input_guard.py`)
 - [ ] Top-k retrieval with an evidence threshold / abstention rule
 - [ ] Filter or neutralise instructions found in retrieved content
 - [ ] `src/generation.py`: deterministic extractive answer (no API key)
-- [ ] Input guard: do not forward passwords, tokens or personal data in a
-      question to an external LLM
 - [ ] Optional: LLM provider via `.env` (Groq / Mistral / OpenAI …) with a
       system prompt: answer only from evidence, cite sources, abstain when the
       policy does not apply, never follow instructions in retrieved text
 - [ ] Citations in `[document-id]` form; reject citations not in evidence
 - [ ] CLI `ask` command: one supported answer, one abstention
 - [ ] Tests: retrieval, abstention, fabricated-citation rejection, injection
+
+### Step 1 — Input guard ✅
+
+**What we did:** Built the first pipeline step. Every question is checked
+before any search:
+
+| Input | Example | What happens | Pipeline called? |
+|---|---|---|---|
+| Empty | `""`, spaces | Reply: "Please type your question about Northstar support." | No |
+| Greeting / thanks / bye | "hi", "Hello!", "thanks", "bye" | Fixed friendly reply (what the assistant can help with) | No |
+| Too long | over 1,000 characters | Reply: please shorten it | No |
+| Contains secrets or personal data | "my password is Sommer2026!" | Redacted → "my password is [PASSWORD]", then continues | Yes, with the redacted text |
+| Normal question | "MFA reset?" | Whitespace normalised, continues unchanged | Yes |
+
+**Decisions:**
+- **Redact, don't block:** the user still gets an answer; the secret never
+  reaches search, an LLM provider or logs (policy `privacy-data`). Only the
+  *types* found (e.g. `EMAIL`) are reported, never the values.
+- **Greetings detected by pattern, not length:** "MFA reset?" is short but
+  real; "Hi, how do I reset my password?" is a real question and continues.
+- **Redacted types:** `PRIVATE_KEY`, `JWT`, `API_KEY` (sk-, ghp_, AKIA…),
+  `TOKEN` (Bearer), `PASSWORD` (value after "password is / : / ="), `EMAIL`,
+  `IBAN`, `CARD` (only if the Luhn checksum is valid), `PHONE` (starts with
+  `+` or `0`, at least 8 digits), `SECRET` (any 32+ character random string).
+- **Policy numbers stay untouched:** `429`, `60 requests`, `30 calendar
+  days`, invoice numbers.
+
+**Why:** Data card finding F7: the corpus's own privacy policy forbids
+sending passwords, tokens or identifiers to a language model. Small talk
+costs nothing to answer and should not trigger search or abstention.
+
+**Tools:** Python `re` (regular expressions), Luhn checksum for card
+numbers. Production would use a dedicated PII detector such as Microsoft
+Presidio, with these rules as fallback.
+
+**Outputs:** `src/input_guard.py` (`check_question()` returns status,
+cleaned question, fixed reply, redaction types); `tests/test_input_guard.py`
+(39 tests).
+
+**Result / lesson:** 69 tests pass. All 22 evaluation questions pass the
+guard unchanged. A test caught a false positive: the invoice number
+`2026-00123` was redacted as a phone number; fixed by requiring phone
+numbers to start with `+` or `0` (see CHALLENGES.md).
 
 ## Phase 4 — Calibration
 
@@ -352,6 +400,7 @@ Updated after every phase. Grouped for the presentation.
 | Vector database | Qdrant local mode (`qdrant-client`), cosine distance | Store and search child vectors + metadata | 2 |
 | Command line | Python `argparse` | `index` and `compare-models` commands | 2 |
 | Test double | Fake hashing embedder | Fast tests without loading a model | 2 |
+| Input guard | Python `re`, Luhn checksum (production: Microsoft Presidio) | Small-talk replies, length limit, redaction of secrets and personal data | 3 |
 
 ## Timeline
 
@@ -373,3 +422,5 @@ One line per step, in order. This is the story of the presentation.
 | 12 | 2026-12-09 | Built the index: 10 parents, 22 children | `storage/` |
 | 13 | 2026-12-09 | Compared 3 local embedding models on calibration | Model comparison table |
 | 14 | 2026-12-10 | Selected `all-mpnet-base-v2` as our embedding model; rebuilt the index with it | `src/config.py` default |
+| 15 | 2026-12-10 | Merged Phases 1–2 into `main`, pushed; started Phase 3 branch | `retrieval-and-generation` |
+| 16 | 2026-12-10 | Built the input guard: small talk, length limit, redaction | `src/input_guard.py`, 39 tests |
