@@ -95,3 +95,12 @@ def test_reranker_scores_relevant_above_unrelated():
 def test_reranked_calibration_question_finds_its_document_first(retriever, case):
     result = search(case.question, retriever, top_k=3, reranker=RERANKER)
     assert result.hits[0].child.document_id in case.expected_sources
+
+
+# --- Evidence threshold with the frozen values (calibration only) ---
+
+@needs_reranker
+@pytest.mark.parametrize("case", CALIBRATION, ids=lambda c: c.id)
+def test_frozen_thresholds_decide_every_calibration_case_correctly(retriever, case):
+    result = search(case.question, retriever, reranker=RERANKER)
+    assert result.evidence.enough != case.should_abstain

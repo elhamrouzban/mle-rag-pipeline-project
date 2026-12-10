@@ -10,6 +10,7 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 KNOWLEDGE_BASE_DIR = PROJECT_ROOT / "data" / "knowledge_base"
 EVALUATION_DIR = PROJECT_ROOT / "data" / "evaluation"
+PROBES_PATH = PROJECT_ROOT / "data" / "probes" / "probes.json"  # own questions, diagnosis only
 STORAGE_DIR = PROJECT_ROOT / "storage"
 QDRANT_PATH = STORAGE_DIR / "qdrant"
 PARENT_DB_PATH = STORAGE_DIR / "parents.sqlite"
@@ -25,12 +26,30 @@ TOP_K = 3
 SEARCH_MODES = ("dense", "lexical", "hybrid")
 SEARCH_MODE = "hybrid"
 HYBRID_CANDIDATES = 10
+# Weighted RRF: (dense, BM25). BM25 is for exact codes and numbers, not for
+# general words, so it counts half as much as semantic search. Fixed by
+# principle (not tuned), after BM25 promoted a chunk on the common word "days".
+HYBRID_WEIGHTS = (1.0, 0.5)
 
 # Re-ranking (pipeline step 4): fetch RERANK_CANDIDATES children, remove
 # flagged ones, let the cross-encoder score each (question, chunk) pair,
 # keep the best TOP_K.
 RERANK = True
 RERANK_CANDIDATES = 10
+# If no candidate gets a re-rank score >= this, the re-ranker has no opinion
+# (0.5 = sigmoid of logit 0: "as likely relevant as not") and its near-zero
+# scores would reorder at random; keep the cosine order instead.
+RERANK_NO_OPINION = 0.5
+
+# Evidence threshold (pipeline step 5): abstain when BOTH the best cosine and
+# the best re-rank score are below these values. Set by `calibrate-evidence`
+# on calibration.json only (midpoint rule) and frozen before questions.json.
+# Frozen 2026-12-10 from calibration (weakest answerable / strongest abstain),
+# re-derived after weighted RRF + re-ranker fallback (questions.json not run):
+# cosine 0.495 / 0.427 -> 0.461; re-rank 0.924 / 0.000 -> 0.462.
+# (First freeze, before those changes: 0.442 / 0.472.)
+EVIDENCE_MIN_COSINE = 0.461
+EVIDENCE_MIN_RERANK = 0.462
 
 
 @dataclass(frozen=True)

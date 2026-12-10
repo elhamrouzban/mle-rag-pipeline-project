@@ -5,13 +5,20 @@ filter blocks, re-ranker orders); this module only decides the order and
 when to stop.
 
     question -> 1. input guard -> 2. search children -> 3. safety filter
-             -> 4. re-ranking -> ...
+             -> 4. re-ranking -> 5. evidence threshold -> ...
 """
 
 import logging
 from dataclasses import dataclass, field
 
-from .config import RERANK_CANDIDATES, SEARCH_MODE, TOP_K
+from .config import (
+    EVIDENCE_MIN_COSINE,
+    EVIDENCE_MIN_RERANK,
+    RERANK_CANDIDATES,
+    SEARCH_MODE,
+    TOP_K,
+)
+from .evidence import EvidenceDecision, check_evidence
 from .input_guard import GuardResult, GuardStatus, check_question
 from .models import SearchHit
 from .reranker import Reranker, rerank
@@ -27,6 +34,7 @@ class SearchResult:
     guard: GuardResult  # what the input guard decided
     hits: list[SearchHit] = field(default_factory=list)  # clean evidence; empty when stopped
     blocked: list[SearchHit] = field(default_factory=list)  # removed by the safety filter
+    evidence: EvidenceDecision | None = None  # step 5; None when the guard stopped
 
     @property
     def searched(self) -> bool:
@@ -48,8 +56,11 @@ def search(
     mode: str = SEARCH_MODE,
     reranker: Reranker | None = None,
     candidates: int = RERANK_CANDIDATES,
+    min_cosine: float = EVIDENCE_MIN_COSINE,
+    min_rerank: float = EVIDENCE_MIN_RERANK,
 ) -> SearchResult:
-    """Steps 1-4: input guard, search (cleaned question only), safety filter, re-ranking.
+    """Steps 1-5: input guard, search (cleaned question only), safety filter,
+    re-ranking, evidence threshold.
 
     With a ``reranker``, search fetches ``candidates`` children, flagged ones
     are removed, the rest are re-ranked and the best ``top_k`` are kept.
@@ -71,4 +82,5 @@ def search(
         )
     if reranker:
         clean = rerank(guard.question, clean, reranker, top_k)
-    return SearchResult(guard=guard, hits=clean, blocked=blocked)
+    evidence = check_evidence(clean, min_cosine, min_rerank)
+    return SearchResult(guard=guard, hits=clean, blocked=blocked, evidence=evidence)

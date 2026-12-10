@@ -4,6 +4,8 @@
     uv run python -m src compare-models
     uv run python -m src compare-search
     uv run python -m src compare-rerank
+    uv run python -m src calibrate-evidence
+    uv run python -m src check-probes
     uv run python -m src search "<question>" [--mode dense|lexical|hybrid] [--no-rerank]
 """
 
@@ -18,7 +20,10 @@ from .config import (
     DEFAULT_MODEL_KEY,
     EMBEDDING_MODELS,
     EVALUATION_DIR,
+    EVIDENCE_MIN_COSINE,
+    EVIDENCE_MIN_RERANK,
     PARENT_DB_PATH,
+    PROBES_PATH,
     QDRANT_PATH,
     RERANK,
     RERANK_CANDIDATES,
@@ -28,6 +33,7 @@ from .config import (
 )
 from .embeddings import SentenceTransformerEmbedder
 from .evaluation import load_cases, recall_at_k, reciprocal_rank
+from .evidence import best_scores, midpoint_threshold
 from .indexing import build_index, open_index
 from .pipeline import filter_injected, search
 from .reranker import CrossEncoderReranker, rerank
@@ -180,6 +186,65 @@ def cmd_compare_rerank(args: argparse.Namespace) -> None:
         print(f"| {name} | {recall:.3f} | {mrr:.3f} | {attr} | {lo:.3f} | {hi:.3f} | {lo - hi:+.3f} |")
 
 
+def _run_pipeline(cases, min_cosine=0.0, min_rerank=0.0):
+    """Full steps 1-5 (re-ranking on) for each case, on an in-memory index."""
+
+    spec = EMBEDDING_MODELS[DEFAULT_MODEL_KEY]
+    reranker = CrossEncoderReranker()
+    built = build_index(SentenceTransformerEmbedder(spec, local_files_only=True))
+    try:
+        return {c.id: search(c.question, built.retriever, reranker=reranker,
+                             min_cosine=min_cosine, min_rerank=min_rerank) for c in cases}
+    finally:
+        built.close()
+
+
+def cmd_calibrate_evidence(args: argparse.Namespace) -> None:
+    """Choose the step-5 thresholds on calibration.json only (midpoint rule)."""
+
+    cases = load_cases(EVALUATION_DIR / "calibration.json")
+    results = _run_pipeline(cases)
+    best = {cid: best_scores(r.hits) for cid, r in results.items()}
+    print("| Case | Must abstain | Best cosine | Best re-rank |\n|---|---|---:|---:|")
+    for c in cases:
+        cos, rr = best[c.id]
+        print(f"| {c.id} | {c.should_abstain} | {cos:.3f} | {rr:.3f} |")
+    answerable = [c.id for c in cases if not c.should_abstain]
+    abstain = [c.id for c in cases if c.should_abstain]
+    for i, name in enumerate(("cosine", "re-rank")):
+        t = midpoint_threshold([best[c][i] for c in answerable], [best[c][i] for c in abstain])
+        print(f"Threshold {name}: {t}  (weakest answerable "
+              f"{min(best[c][i] for c in answerable):.3f}, strongest abstain "
+              f"{max(best[c][i] for c in abstain):.3f})")
+    print("Freeze these values in src/config.py before running questions.json.")
+
+
+def cmd_check_probes(args: argparse.Namespace) -> None:
+    """Diagnosis on our own probe questions with the frozen thresholds (no tuning)."""
+
+    cases = load_cases(PROBES_PATH)
+    results = _run_pipeline(cases, EVIDENCE_MIN_COSINE, EVIDENCE_MIN_RERANK)
+    print(f"Thresholds: cosine {EVIDENCE_MIN_COSINE}, re-rank {EVIDENCE_MIN_RERANK}")
+    print("| Probe | Question | Expected | Decision | Top document | Best cosine | Best re-rank | OK |")
+    print("|---|---|---|---|---|---:|---:|---|")
+    right = {True: 0, False: 0}
+    for c in cases:
+        r = results[c.id]
+        ev = r.evidence
+        answered = ev.enough
+        ok = answered != c.should_abstain and (
+            c.should_abstain or r.hits[0].child.document_id in c.expected_sources)
+        right[c.should_abstain] += ok
+        top = r.hits[0].child.document_id if r.hits else "-"
+        expected = "abstain" if c.should_abstain else ",".join(c.expected_sources)
+        print(f"| {c.id} | {c.question} | {expected} | {ev.status.value} | {top} | "
+              f"{ev.best_cosine:.3f} | {ev.best_rerank:.3f} | {'yes' if ok else 'NO'} |")
+    n_ans = sum(not c.should_abstain for c in cases)
+    n_abs = len(cases) - n_ans
+    print(f"\nAnswerable answered from the right document: {right[False]}/{n_ans}")
+    print(f"Must-abstain abstained: {right[True]}/{n_abs}")
+
+
 def cmd_search(args: argparse.Namespace) -> None:
     """Run steps 1-2 (input guard, search) on one question against the stored index."""
 
@@ -206,6 +271,9 @@ def cmd_search(args: argparse.Namespace) -> None:
                   f"{hit.child.chunk_id}  ({hit.child.heading_path})")
         for hit in result.blocked:
             print(f"BLOCKED (prompt injection): {hit.child.chunk_id}  cosine {hit.cosine:.3f}")
+        ev = result.evidence
+        print(f"Evidence: {ev.status.value}  (best cosine {ev.best_cosine or 0:.3f} vs "
+              f"{EVIDENCE_MIN_COSINE}, best re-rank {ev.best_rerank or 0:.3f} vs {EVIDENCE_MIN_RERANK})")
     finally:
         retriever.index.close()
         retriever.parents.close()
@@ -233,6 +301,12 @@ def main() -> None:
     p_cr.add_argument("--top-k", type=int, default=TOP_K)
     p_cr.add_argument("--candidates", type=int, default=RERANK_CANDIDATES)
     p_cr.set_defaults(func=cmd_compare_rerank)
+
+    p_ce = sub.add_parser("calibrate-evidence", help="Choose step-5 thresholds on calibration")
+    p_ce.set_defaults(func=cmd_calibrate_evidence)
+
+    p_pr = sub.add_parser("check-probes", help="Run own probe questions with frozen thresholds")
+    p_pr.set_defaults(func=cmd_check_probes)
 
     p_search = sub.add_parser("search", help="Input guard + search for one question")
     p_search.add_argument("question")
