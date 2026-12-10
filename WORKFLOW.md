@@ -338,6 +338,24 @@ guard unchanged. A test caught a false positive: the invoice number
 `2026-00123` was redacted as a phone number; fixed by requiring phone
 numbers to start with `+` or `0` (see CHALLENGES.md).
 
+**Known limitation — names and addresses are not detected:** the guard is
+rule-based (regex) only. It has no context-aware detection (no NER model), so
+it does not recognise person names (first name and surname) or postal
+addresses. Example: in "My name is Sara Weber, I live at Hauptstraße 5,
+Berlin", nothing is redacted, and the name and address go into the pipeline
+(search, and later the LLM provider and logs). Only the context checks
+listed above exist (keyword before a password, `Bearer` before a token, Luhn
+for cards, `+`/`0` for phones).
+
+- **Why accepted here:** the evaluation questions contain no names or
+  addresses, and no new model download is allowed in this project (NER needs
+  a spaCy model).
+- **Production fix:** Microsoft Presidio with an NER model (spaCy or a
+  transformer) for `PERSON` and `LOCATION`, plus context words (e.g.
+  "account", "IBAN" next to a number) to raise confidence; keep these regex
+  rules as fallback. Required for e.g. an insurance chatbot, where customers
+  type names, addresses and policy numbers.
+
 ## Phase 4 — Calibration
 
 Branch: `calibration`

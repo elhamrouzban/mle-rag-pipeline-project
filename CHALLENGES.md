@@ -25,6 +25,25 @@ Copy this block for each new challenge.
 
 <!-- Add new entries below this line, newest first. -->
 
+### 2026-12-10 — Input guard does not detect person names or addresses
+
+- **Area:** safety (input guard)
+- **Status:** open (accepted limitation)
+- **Problem:** Names (first name and surname) and postal addresses are not
+  redacted. "My name is Sara Weber, I live at Hauptstraße 5, Berlin" passes
+  unchanged, so this personal data enters the pipeline (search, later the
+  LLM provider and logs).
+- **Cause:** The guard is rule-based (regex) only. Names and addresses have
+  no fixed pattern; detecting them needs context-aware detection with an NER
+  model, which the project does not have (no new model downloads).
+- **Solution:** Not fixed here; the evaluation questions contain no names or
+  addresses. Production fix: Microsoft Presidio with an NER model (spaCy or
+  a transformer) for `PERSON` and `LOCATION`, plus context words, with the
+  regex rules as fallback. Documented in WORKFLOW.md, Phase 3 Step 1.
+- **Lesson:** Regex catches structured identifiers (email, IBAN, cards,
+  keys) but not free-text personal data. Any customer-facing chatbot
+  (e.g. insurance) needs NER-based PII detection before the LLM.
+
 ### 2026-12-10 — Redaction mistook an invoice number for a phone number
 
 - **Area:** safety (input guard)
