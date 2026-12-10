@@ -285,6 +285,7 @@ Retrieval pipeline: `question → 1. input guard → 2. search children →
 6. applicability check → 7. children → parents → generator or abstain`.
 
 - [x] Step 1 — Input guard (`src/input_guard.py`)
+- [x] Step 2 — Search connected to the guard (`src/pipeline.py`, `search` command)
 - [ ] Top-k retrieval with an evidence threshold / abstention rule
 - [ ] Filter or neutralise instructions found in retrieved content
 - [ ] `src/generation.py`: deterministic extractive answer (no API key)
@@ -356,6 +357,64 @@ for cards, `+`/`0` for phones).
   rules as fallback. Required for e.g. an insurance chatbot, where customers
   type names, addresses and policy numbers.
 
+### Step 2 — Search (connected to the input guard) ✅
+
+**What we did:** Added the pipeline module that runs the steps in order,
+and a `search` command to try steps 1–2 on any question against the stored
+index.
+
+| Input | Guard | Search? | What reaches search |
+|---|---|---|---|
+| `hi`, empty, too long | stops, canned reply | no (model and index not touched) | nothing |
+| `How long do refunds take? my email is anna@example.com` | ok, `EMAIL` redacted | yes | `... my email is [EMAIL]` |
+| normal question | ok | yes | the cleaned question |
+
+**Decisions:**
+- **Separate pipeline, not retriever inside the guard:** each step keeps
+  one job (guard checks, retriever searches). `src/pipeline.py` only
+  decides the order and when to stop, so every step can be tested and
+  replaced on its own. Later steps (safety filter, re-ranking, threshold,
+  generation) are added to this same function.
+- **Only the cleaned question is searched:** `guard.question`, never the
+  raw input, so a redacted secret cannot reach the embedding model, the
+  vector search or logs.
+- **The question vector is not stored:** it is computed in memory with
+  MPNet (768 numbers), compared with the 22 stored child vectors (cosine
+  similarity), then discarded. Only document vectors are stored, once, at
+  index time. Production may cache vectors of frequent questions for speed.
+- **Open the stored index, do not rebuild it per question:** `open_index`
+  reuses `storage/qdrant` and `storage/parents.sqlite` (no re-chunking, no
+  re-embedding).
+- **Model mismatch check:** the question must be embedded with the same
+  model as the stored chunks. `open_index` refuses an index whose vector
+  size differs from the model. Limitation: two models with the same size
+  (MiniLM and E5, both 384) would not be caught. Production stores the
+  model name and revision with the index and checks both.
+
+**Why:** A question that skips the guard could leak secrets into search
+and logs. Mixing models silently returns meaningless scores.
+
+**Tools:** Python `dataclasses`, `argparse`; Qdrant `get_collection` for
+the stored vector size.
+
+**Outputs:** `src/pipeline.py` (`search()` returns guard result + hits);
+`open_index()` in `src/indexing.py`; `stored_dimension()` in
+`src/retrieval.py`; `search` command in `src/__main__.py`;
+`tests/test_pipeline.py` (10 tests).
+
+**Result / lesson:** 79 tests pass. Real run with MPNet:
+
+| Question | Guard | Top hits (score) |
+|---|---|---|
+| How long do refunds take? my email is anna@example.com | ok, EMAIL redacted | billing-refunds p1 (0.543), billing-refunds p0 (0.401), account-password p1 (0.301) |
+| hi | small talk, no search | — |
+| Can I cancel my subscription and get a refund? (must abstain) | ok | billing-refunds p2 (0.427), invoice-corrections p1 (0.370), billing-refunds p0 (0.327) |
+
+The unsupported subscription question still scores 0.427 on refund text,
+close to a real refund question: search alone cannot decide abstention
+(steps 5–6). The CLI loads the model before the guard runs, so `hi` still
+pays the loading time; a server loads the model once at start-up.
+
 ## Phase 4 — Calibration
 
 Branch: `calibration`
@@ -416,9 +475,10 @@ Updated after every phase. Grouped for the presentation.
 | Parent store | SQLite (Python `sqlite3`) | Full section text per `parent_id` | 2 |
 | Embeddings | `sentence-transformers` 6.2.0; **selected model `all-mpnet-base-v2`** (compared with MiniLM and multilingual E5; pinned revisions, local cache) | Turn chunks and questions into vectors | 2 |
 | Vector database | Qdrant local mode (`qdrant-client`), cosine distance | Store and search child vectors + metadata | 2 |
-| Command line | Python `argparse` | `index` and `compare-models` commands | 2 |
+| Command line | Python `argparse` | `index`, `compare-models` and `search` commands | 2, 3 |
 | Test double | Fake hashing embedder | Fast tests without loading a model | 2 |
 | Input guard | Python `re`, Luhn checksum (production: Microsoft Presidio) | Small-talk replies, length limit, redaction of secrets and personal data | 3 |
+| Pipeline | `src/pipeline.py` (plain Python) | Runs the steps in order and stops early | 3 |
 
 ## Timeline
 
@@ -442,3 +502,4 @@ One line per step, in order. This is the story of the presentation.
 | 14 | 2026-12-10 | Selected `all-mpnet-base-v2` as our embedding model; rebuilt the index with it | `src/config.py` default |
 | 15 | 2026-12-10 | Merged Phases 1–2 into `main`, pushed; started Phase 3 branch | `retrieval-and-generation` |
 | 16 | 2026-12-10 | Built the input guard: small talk, length limit, redaction | `src/input_guard.py`, 39 tests |
+| 17 | 2026-12-10 | Connected the guard to search; added the `search` command | `src/pipeline.py`, 10 tests |

@@ -143,6 +143,7 @@ recorded phase by phase in [WORKFLOW.md](WORKFLOW.md).
 uv run python -m src index                 # rebuild Qdrant + SQLite from data/knowledge_base, print summary
 uv run python -m src index --model minilm  # use another embedding model: minilm | mpnet | e5
 uv run python -m src compare-models        # compare embedding models on calibration.json
+uv run python -m src search "<question>"   # input guard + top-3 chunks with scores
 uv run pytest tests                        # run our tests
 ```
 
