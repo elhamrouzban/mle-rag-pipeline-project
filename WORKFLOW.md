@@ -291,7 +291,7 @@ Retrieval pipeline: `question → 1. input guard → 2. search children →
 - [x] Step 2b — Hybrid search: vector + BM25 in Qdrant, fused with RRF (`src/lexical.py`)
 - [x] Step 3 — Safety filter: text normalisation, index-time injection scan, child filter, question check (`src/sanitize.py`, `src/injection.py`)
 - [x] Step 4 — Re-ranking: 10 candidates → cross-encoder → top 3 (`src/reranker.py`)
-- [ ] Top-k retrieval with an evidence threshold / abstention rule
+- [x] Step 5 — Evidence threshold: abstain when cosine and re-rank score are both weak (`src/evidence.py`)
 - [ ] `src/generation.py`: deterministic extractive answer (no API key)
 - [ ] Optional: LLM provider via `.env` (Groq / Mistral / OpenAI …) with a
       system prompt: answer only from evidence, cite sources, abstain when the
@@ -460,7 +460,9 @@ when the chunk is longer than average (`b = 0.75`).
   No stemming: "refund" and "refunds" are different words.
 - **Fusion with RRF:** Qdrant fetches 10 candidates from each search
   (`HYBRID_CANDIDATES`) and combines them by rank, not by raw score, so
-  the different scales (cosine 0–1, BM25 0–∞) never mix.
+  the different scales (cosine 0–1, BM25 0–∞) never mix. Later weighted
+  (dense 1.0, BM25 0.5) after BM25 promoted a chunk on a common word
+  (Phase 3, Step 5b).
 - **Cosine similarity kept for every hit:** the RRF score only orders the
   results and is not a measure of evidence. Each hit also carries its
   cosine similarity, and a parent's score is the best cosine of its
@@ -780,6 +782,149 @@ misses meaning ("charged twice"); the bi-encoder handles these paraphrases
 - Lesson: measure a model on the kind of wording real users type, not
   only on the provided set.
 
+### Step 5 — Evidence threshold (abstain when evidence is weak) ✅
+
+**What we did:** After re-ranking, the pipeline decides whether there is
+enough evidence to answer. Thresholds were chosen on `calibration.json`
+only and frozen in `src/config.py`. Our own probe questions were added to
+diagnose the rule, not to tune it.
+
+**Rule (`src/evidence.py`):**
+
+| Situation | Decision |
+|---|---|
+| no clean chunk left after the safety filter | abstain (`no_evidence`) |
+| best cosine ≥ **0.461** **or** best re-rank score ≥ **0.462** | enough evidence → continue to step 6 |
+| both below their thresholds | abstain (`weak`) |
+
+"Best" = the highest score among the final top 3 chunks. Values as
+re-frozen in Step 5b; the first freeze (below) was 0.442 / 0.472.
+
+**Decisions:**
+- **Two signals, abstain only when both are weak:** cosine (bi-encoder)
+  understands paraphrases but separates poorly (+0.068 gap); the re-rank
+  score separates well on calibration (+0.904) but misses paraphrases
+  (Step 4). Requiring both to be weak keeps a paraphrase with a good
+  cosine from being refused.
+- **Calibration rule = midpoint:** threshold = halfway between the weakest
+  answerable question and the strongest must-abstain question on
+  calibration. Midpoint, not the edge, so small score noise does not flip
+  a decision. If the groups overlap, the rule refuses to produce a
+  threshold.
+- **First values (calibration, pipeline with re-ranking, before Step 5b):**
+
+  | Score | weakest answerable | strongest must-abstain | threshold |
+  |---|---:|---:|---:|
+  | cosine | 0.495 (cal01) | 0.390 (cal05) | **0.442** |
+  | re-rank | 0.924 (cal01) | 0.020 (cal05) | **0.472** |
+
+  Frozen on 2026-12-10, before any run of `questions.json` (rule 2).
+- **Own probe set, for diagnosis only** (`data/probes/probes.json`): 16
+  questions we wrote ourselves, with labels taken from the documents:
+  10 answerable paraphrases in informal wording (`pr01`–`pr10`) and 6
+  questions with no policy (`ab01`–`ab06`, near-miss or out of scope). Not
+  copied from the evaluation sets. Rule 2 allows tuning only on
+  calibration, so the probes are **not** used to change thresholds; they
+  show where the frozen rule fails.
+- **Evidence ≠ applicability:** passing this step means the topic is
+  covered, not that the policy applies to this exact request (step 6).
+
+**Tools:** plain Python (`src/evidence.py`); commands
+`calibrate-evidence` (calibration only) and `check-probes` (own probes);
+`search` prints the decision.
+
+**Outputs:** `src/evidence.py` (`check_evidence`, `midpoint_threshold`,
+`best_scores`); `EVIDENCE_MIN_COSINE`, `EVIDENCE_MIN_RERANK`,
+`PROBES_PATH` in `src/config.py`; step 5 in `src/pipeline.py`
+(`SearchResult.evidence`); `data/probes/probes.json`;
+`tests/test_evidence.py` (11 tests); `tests/test_real_model.py` (+6: every
+calibration case decided correctly with the frozen thresholds).
+
+**Result / lesson:** 172 tests pass. Calibration: 6/6 decided correctly
+(by construction). **Own probes with the frozen thresholds:**
+
+| Group | Correct |
+|---|---:|
+| Answerable paraphrases answered from the right document | **6/10** |
+| No-policy questions abstained | **6/6** |
+
+| Probe | Problem | Scores |
+|---|---|---|
+| pr01 "I was charged twice. What should I do?" | wrongly abstained | cosine 0.416, re-rank 0.000 |
+| pr04 "I can't get my login codes anymore since I got a new mobile." | wrongly abstained | cosine 0.401, re-rank 0.000 |
+| pr09 "I woke up sick and missed today's session, who do I tell?" | wrongly abstained | cosine 0.420, re-rank 0.000 |
+| pr08 "I'm ill and can't hand in my project on time, can I get more days?" | answered, but **wrong document first** (`billing-refunds`, cosine 0.116) | right document 2nd (cosine 0.536) |
+
+- **False abstentions (3/10):** informal paraphrases score cosine
+  0.40–0.42, just under 0.442, and the re-ranker gives 0. The threshold
+  rests on 6 calibration questions worded close to the documents, so it
+  is too strict for how users actually write.
+- **Wrong first document (pr08):** caused by BM25 in hybrid search, not by
+  the re-ranker: the common word "days" ("calendar days", "business days")
+  pulled the refund paragraph to rank 1 by RRF. The re-ranker scored all
+  candidates ≈ 0, so it could not correct the order.
+- **No false answers:** all 6 no-policy questions abstained, including the
+  subscription refund question (ab01, cosine 0.427, re-rank 0.341).
+- These are honest results of a frozen rule; fixing them would need more
+  calibration data or a design change (see CHALLENGES.md), decided
+  explicitly, not by tuning on the probes.
+
+### Step 5b — Fixes after the probe diagnosis ✅
+
+**What we did:** Applied the two recommended design fixes for the
+wrong-document problem, re-derived the thresholds from calibration (the
+pipeline changed; `questions.json` still not run), and recorded the false
+abstentions as a known limitation (no 2.3 GB re-ranker download).
+
+| Fix | Problem it addresses | Change | Value and why |
+|---|---|---|---|
+| **Weighted RRF** | BM25 put an unrelated chunk first on the common word "days" (pr08) | hybrid fusion uses `Rrf(weights=[dense, BM25])` instead of equal RRF (`HYBRID_WEIGHTS`) | **(1.0, 0.5)**: BM25 is for exact codes and numbers, not general words, so it counts half; a principled round value, not tuned |
+| **Re-ranker fallback** | the re-ranker scored all candidates ≈ 0 and its noise kept the wrong order | if no candidate reaches `RERANK_NO_OPINION`, order by cosine instead of re-rank score | **0.5** = sigmoid of logit 0, the model's own "as likely relevant as not" boundary; not tuned |
+
+**Rejected:** adding "days" to the stopwords (a patch for one example;
+the next common word fails the same way).
+
+**Thresholds re-derived on calibration (midpoint rule) and re-frozen:**
+
+| Score | weakest answerable | strongest must-abstain | old threshold | **new threshold** |
+|---|---:|---:|---:|---:|
+| cosine | 0.495 (cal01) | 0.427 (cal05) | 0.442 | **0.461** |
+| re-rank | 0.924 (cal01) | 0.000 | 0.472 | **0.462** |
+
+The cosine threshold rose because, with the fallback, must-abstain
+questions now keep their highest-cosine chunks in the top 3 (cal05: 0.390
+→ 0.427), so the gap to answerable questions became smaller.
+
+**Effect (calibration: still recall@3 = 1.000, MRR@3 = 1.000, 6/6
+decisions correct). Own probes, before → after:**
+
+| Measure | Before | After |
+|---|---:|---:|
+| Answerable probes with the right document first | 9/10 | **10/10** |
+| Answerable probes answered (not abstained) from the right document | 6/10 | 6/10 |
+| No-policy probes abstained | 6/6 | 6/6 |
+
+- **Fixed:** pr08 now gets `programme-extensions` first.
+- **New false abstention:** pr02 ("My card got billed two times for one
+  bill…", cosine 0.442) now falls under the stricter 0.461. Still wrongly
+  abstained: pr01, pr04, pr09 (cosine 0.40–0.42, re-rank ≈ 0).
+- **Known limitation (accepted):** the evidence threshold is too strict
+  for informal paraphrases. Root causes: only 6 calibration questions,
+  all worded close to the documents (rule 2 forbids calibrating on other
+  questions), and a small re-ranker that misses paraphrases. Production
+  fix: a larger calibration set in real user wording and a stronger
+  re-ranker. The final report will state this limitation.
+
+**Tools:** Qdrant `RrfQuery(Rrf(weights=…))`; plain Python fallback in
+`src/reranker.py`.
+
+**Outputs:** `HYBRID_WEIGHTS`, `RERANK_NO_OPINION`, re-frozen
+`EVIDENCE_MIN_COSINE` / `EVIDENCE_MIN_RERANK` in `src/config.py`;
+`search_hybrid` (weighted RRF) in `src/retrieval.py`; fallback in
+`rerank()`; 3 new tests (fallback with and without opinion; weighted RRF
+lets the semantic top hit beat a keyword-only match, which ties under
+equal weights). 175 tests pass.
+
 ## Phase 4 — Calibration
 
 Branch: `calibration`
@@ -787,6 +932,9 @@ Branch: `calibration`
 - [ ] Run `calibration.json` with several `top_k` / threshold values
 - [ ] Choose settings, record the evidence for the choice
 - [ ] **Freeze** settings in config before touching `questions.json`
+  (done early for the step-5 evidence thresholds: cosine 0.461, re-rank
+  0.462, re-frozen 2026-12-10 after Step 5b; first freeze 0.442 / 0.472;
+  see Phase 3, Steps 5 and 5b)
 
 ## Phase 5 — Evaluation and report (Milestone 3)
 
@@ -820,10 +968,10 @@ Branch: `evaluation-report`
 | Chunk metadata | minimal vs. production fields | 11 fields per child (incl. `injection_detected`) + `parents` table, see Phase 1 |
 | Embedding model | `all-MiniLM-L6-v2`, `all-mpnet-base-v2`, `multilingual-e5-small` (all cached locally) | **`all-mpnet-base-v2`**, selected after comparing all three on calibration: MRR 1.000, gap +0.068 |
 | Vector backend | Qdrant local vs. FAISS | Qdrant local: stores metadata (payload) and filters by it; FAISS stores vectors only |
-| Search type | vector only vs. BM25 only vs. hybrid; BM25 in Qdrant vs. separate library | Hybrid (vector + BM25) inside Qdrant, fused with RRF; cosine kept per hit for the threshold. See Phase 3, Step 2b |
+| Search type | vector only vs. BM25 only vs. hybrid; BM25 in Qdrant vs. separate library; equal vs. weighted RRF | Hybrid (vector + BM25) inside Qdrant, weighted RRF (dense 1.0, BM25 0.5); cosine kept per hit for the threshold. See Phase 3, Steps 2b and 5b |
 | Re-ranking | none vs. cross-encoder (small MS MARCO vs. large multilingual vs. hosted API) | `cross-encoder/ms-marco-MiniLM-L6-v2`, 10 candidates → 3, after the safety filter; score kept next to cosine. Weak on paraphrases. See Phase 3, Step 4 |
 | Prompt-injection defence | search-time scan only vs. index-time scan + filter; rules vs. ML classifier; remove document vs. paragraph vs. sentence | Defence in depth: text normalisation first, then index-time scan (flag child, clean parent text) + search-time child filter + question check; rules; remove the paragraph only. See Phase 3, Step 3 |
-| Abstention rule | score threshold, margin, keyword/applicability check | |
+| Abstention rule | score threshold, margin, keyword/applicability check | Step 5: abstain when best cosine < 0.461 **and** best re-rank < 0.462 (midpoint rule on calibration, re-frozen in Step 5b); re-ranker falls back to cosine order below 0.5; applicability check: step 6 |
 | Generation | extractive only vs. + LLM provider | |
 | Relevance / faithfulness | deterministic rubric vs. LLM judge | |
 
@@ -850,6 +998,7 @@ Updated after every phase. Grouped for the presentation.
 | Keyword search | BM25 (own term weights, `zlib.crc32` word IDs), Qdrant RRF fusion | Exact words and codes; hybrid with vector search | 3 |
 | Injection defence | Python `re` (OWASP-based patterns), `logging` (`northstar.safety`) (production: Meta Prompt Guard / DeBERTa classifier) | Detect prompt injection in documents and questions; log safety events | 3 |
 | Re-ranker | `sentence-transformers` `CrossEncoder`, model `cross-encoder/ms-marco-MiniLM-L6-v2` (pinned revision, local cache), sigmoid on logits | Re-order 10 candidates by relevance, keep 3 | 3 |
+| Evidence threshold | plain Python, midpoint calibration rule; own probe set (`data/probes/probes.json`) | Abstain when evidence is weak; diagnose the rule on own questions | 3 |
 | Text normalisation | Python `unicodedata` (NFKC, categories Cf/Cc), look-alike letter map (production: Unicode TS #39 confusables) | Remove hidden characters and comments before detection | 3 |
 
 ## Timeline
@@ -880,3 +1029,5 @@ One line per step, in order. This is the story of the presentation.
 | 20 | 2026-12-10 | Built the prompt-injection defence: index-time scan, child filter, question check | `src/injection.py`, 21 tests |
 | 21 | 2026-12-10 | Added text normalisation (layer 0) before injection detection | `src/sanitize.py`, 22 tests |
 | 22 | 2026-12-10 | Downloaded the cross-encoder; added re-ranking; compared on calibration and own paraphrase probes | `src/reranker.py`, 10 tests |
+| 23 | 2026-12-10 | Built the evidence threshold; froze thresholds from calibration; diagnosed with 16 own probe questions | `src/evidence.py`, `data/probes/`, 17 tests |
+| 24 | 2026-12-10 | Weighted RRF (BM25 0.5) and re-ranker fallback; re-froze thresholds from calibration; right document first on 10/10 probes | `src/config.py`, 3 tests |

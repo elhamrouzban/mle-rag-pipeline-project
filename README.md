@@ -145,6 +145,8 @@ uv run python -m src index --model minilm  # use another embedding model: minilm
 uv run python -m src compare-models        # compare embedding models on calibration.json
 uv run python -m src compare-search        # compare dense, BM25 and hybrid search on calibration.json
 uv run python -m src compare-rerank        # hybrid with vs. without re-ranking on calibration.json
+uv run python -m src calibrate-evidence    # choose step-5 thresholds on calibration.json (midpoint rule)
+uv run python -m src check-probes          # run our own probe questions with the frozen thresholds
 uv run python -m src search "<question>"   # input guard + top-3 chunks (hybrid search)
 uv run python -m src search "<question>" --mode dense   # or: lexical | hybrid
 uv run python -m src search "<question>" --no-rerank    # skip the cross-encoder re-ranking

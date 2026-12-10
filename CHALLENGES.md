@@ -25,6 +25,50 @@ Copy this block for each new challenge.
 
 <!-- Add new entries below this line, newest first. -->
 
+### 2026-12-10 — Frozen threshold refuses informal paraphrases; BM25 promotes common words
+
+- **Area:** threshold / retrieval
+- **Status:** partly solved (ranking fixed; false abstentions accepted as a known limitation)
+- **Problem:** With thresholds frozen from calibration (cosine 0.442,
+  re-rank 0.472), our own probes show 3 of 10 valid paraphrases wrongly
+  abstained ("I was charged twice. What should I do?": cosine 0.416,
+  re-rank 0.000) and 1 answered with the wrong document first: for "I'm
+  ill and can't hand in my project on time, can I get more days?" hybrid
+  search ranks the refund paragraph (cosine 0.116) first. All 6 no-policy
+  probes abstained correctly.
+- **Cause:** The 6 calibration questions are worded close to the
+  documents, so the midpoint threshold is too strict for informal user
+  wording, and the small re-ranker gives paraphrases ≈ 0. In hybrid
+  search, BM25 matched the common word "days" ("calendar days", "business
+  days"), and RRF put that paragraph on top; the re-ranker scored all
+  candidates ≈ 0 and could not fix the order.
+- **Solution:** Pending, not tuned on the probes (rule 2: thresholds from
+  calibration only). Options, per problem, with assessment:
+
+  | Problem | Option | Assessment |
+  |---|---|---|
+  | Wrong first document ("days") | Add "days" to the stopwords | Not recommended: a patch for one example (overfitting); the next common word ("request", "invoice") causes the same |
+  | Wrong first document | Lower BM25 weight in fusion (weighted RRF) | Recommended: BM25 is for exact codes and numbers, not general words, so it should not weigh as much as semantic search |
+  | Wrong first document | When all re-rank scores are ≈ 0, keep the cosine order | Recommended first: small, principled, no download; a re-ranker with no opinion should not reorder (pr08: right document cosine 0.536, wrong one 0.116) |
+  | False abstentions | Larger calibration set with paraphrases | Standard fix in a real project, but **conflicts with rule 2** here (thresholds from `calibration.json` only); would need to be documented as a deviation or approved |
+  | False abstentions (and order) | Stronger re-ranker, e.g. `bge-reranker-v2-m3` | Understands paraphrases better; needs a ~2.3 GB download and is slow on CPU |
+  | False abstentions | Accept and document as a known limitation | Honest fallback if no change is approved |
+
+  Any change is decided and frozen before `questions.json` is run, and
+  its effect on calibration and the probes is reported.
+
+  **Applied (WORKFLOW.md, Phase 3, Step 5b):** weighted RRF (dense 1.0,
+  BM25 0.5) and the re-ranker fallback to cosine order when no candidate
+  reaches 0.5; thresholds re-derived on calibration (cosine 0.461,
+  re-rank 0.462). Result on the probes: right document first 9/10 →
+  10/10 (pr08 fixed); answered correctly still 6/10, because the stricter
+  cosine threshold now also refuses pr02. False abstentions on informal
+  paraphrases are accepted as a known limitation (rule 2 forbids a larger
+  calibration set; no 2.3 GB download).
+- **Lesson:** A threshold is only as good as the questions it was set on.
+  Keep a separate probe set in real user wording to see the failures a
+  small, tidy calibration set hides.
+
 ### 2026-12-10 — Re-ranker fails on paraphrased questions
 
 - **Area:** retrieval / threshold
