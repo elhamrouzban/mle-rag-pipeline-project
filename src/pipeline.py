@@ -118,12 +118,13 @@ def answer(
     result = search(raw_question, retriever, reranker=reranker, **search_options)
     if not result.searched:  # empty, small talk, too long, injection
         return Answer(status="guard", text=result.guard.reply, reason=result.guard.status.value)
+    retrieved = [hit.child.document_id for hit in result.hits]
     if not result.evidence.enough:
         return Answer(status="abstained", text=ABSTAIN_TEXT, reason=result.evidence.status.value,
-                      mode=generator.mode)
+                      mode=generator.mode, retrieved=retrieved)
 
     evidence = build_evidence(result.hits, retriever.parents)
-    evidence_ids = [e.document_id for e in evidence]
+    seen = dict(evidence=evidence, retrieved=retrieved)
     question = result.guard.question  # redacted text only, never the raw input
 
     notes: list[str] = []
@@ -135,14 +136,14 @@ def answer(
             continue
         if not draft.applies:  # the LLM judged that the policy does not apply
             return Answer(status="abstained", text=ABSTAIN_TEXT, reason="not_applicable",
-                          mode=gen.mode, evidence_ids=evidence_ids)
+                          mode=gen.mode, **seen)
         problem = validate(draft.text, evidence)
         if problem:
             safety_log.warning("output_check=rejected mode=%s problem=%s", gen.mode, problem)
             notes.append(f"{gen.mode}: {problem}")
             continue
         return Answer(status="answered", text=draft.text, citations=citations_in(draft.text),
-                      reason="; ".join(notes) or None, mode=gen.mode, evidence_ids=evidence_ids)
+                      reason="; ".join(notes) or None, mode=gen.mode, **seen)
 
     return Answer(status="abstained", text=ABSTAIN_TEXT, reason="; ".join(notes),
-                  mode=generator.mode, evidence_ids=evidence_ids)
+                  mode=generator.mode, **seen)

@@ -85,7 +85,12 @@ class Answer:
     citations: list[str] = field(default_factory=list)
     reason: str | None = None  # why it abstained, or what was rejected
     mode: str = ""  # "extractive" or "llm <provider>/<model>"
-    evidence_ids: list[str] = field(default_factory=list)
+    evidence: list[Evidence] = field(default_factory=list)  # what the generator saw
+    retrieved: list[str] = field(default_factory=list)  # document id per ranked child (for recall/MRR)
+
+    @property
+    def evidence_ids(self) -> list[str]:
+        return [e.document_id for e in self.evidence]
 
 
 class Generator(Protocol):
