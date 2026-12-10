@@ -2,6 +2,7 @@
 
     uv run python -m src index [--model minilm|mpnet|e5]
     uv run python -m src compare-models
+    uv run python -m src search "<question>"
 """
 
 import argparse
@@ -20,7 +21,8 @@ from .config import (
 )
 from .embeddings import SentenceTransformerEmbedder
 from .evaluation import load_cases, recall_at_k, reciprocal_rank
-from .indexing import build_index
+from .indexing import build_index, open_index
+from .pipeline import search
 
 
 def cmd_index(args: argparse.Namespace) -> None:
@@ -89,6 +91,29 @@ def cmd_compare(args: argparse.Namespace) -> None:
         print(f"| `{name}` | {recall:.3f} | {mrr:.3f} | {lo:.3f} | {hi:.3f} | {lo - hi:+.3f} |")
 
 
+def cmd_search(args: argparse.Namespace) -> None:
+    """Run steps 1-2 (input guard, search) on one question against the stored index."""
+
+    spec = EMBEDDING_MODELS[DEFAULT_MODEL_KEY]  # must match the model the index was built with
+    retriever = open_index(
+        SentenceTransformerEmbedder(spec, local_files_only=True), QDRANT_PATH, PARENT_DB_PATH
+    )
+    try:
+        result = search(args.question, retriever, args.top_k)
+        guard = result.guard
+        redacted = ", ".join(guard.redactions) or "none"
+        print(f"Guard: {guard.status.value}  redacted: {redacted}")
+        if not result.searched:
+            print(f"Reply (no search): {guard.reply}")
+            return
+        print(f"Question sent to search: {guard.question}")
+        for rank, hit in enumerate(result.hits, 1):
+            print(f"{rank}. {hit.score:.3f}  {hit.child.chunk_id}  ({hit.child.heading_path})")
+    finally:
+        retriever.index.close()
+        retriever.parents.close()
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="python -m src")
     sub = parser.add_subparsers(required=True)
@@ -101,6 +126,11 @@ def main() -> None:
     p_cmp.add_argument("--models", nargs="+", choices=EMBEDDING_MODELS, default=list(EMBEDDING_MODELS))
     p_cmp.add_argument("--top-k", type=int, default=TOP_K)
     p_cmp.set_defaults(func=cmd_compare)
+
+    p_search = sub.add_parser("search", help="Input guard + search for one question")
+    p_search.add_argument("question")
+    p_search.add_argument("--top-k", type=int, default=TOP_K)
+    p_search.set_defaults(func=cmd_search)
 
     args = parser.parse_args()
     args.func(args)

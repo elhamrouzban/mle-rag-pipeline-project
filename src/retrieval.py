@@ -63,6 +63,11 @@ class ChildIndex:
     def count(self) -> int:
         return self.client.count(COLLECTION).count
 
+    def stored_dimension(self) -> int:
+        """Vector size of the existing collection (to catch a model mismatch)."""
+
+        return self.client.get_collection(COLLECTION).config.params.vectors.size
+
     def close(self) -> None:
         self.client.close()
 
