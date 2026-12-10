@@ -286,6 +286,7 @@ Retrieval pipeline: `question → 1. input guard → 2. search children →
 
 - [x] Step 1 — Input guard (`src/input_guard.py`)
 - [x] Step 2 — Search connected to the guard (`src/pipeline.py`, `search` command)
+- [x] Step 2b — Hybrid search: vector + BM25 in Qdrant, fused with RRF (`src/lexical.py`)
 - [ ] Top-k retrieval with an evidence threshold / abstention rule
 - [ ] Filter or neutralise instructions found in retrieved content
 - [ ] `src/generation.py`: deterministic extractive answer (no API key)
@@ -415,6 +416,103 @@ close to a real refund question: search alone cannot decide abstention
 (steps 5–6). The CLI loads the model before the guard runs, so `hi` still
 pays the loading time; a server loads the model once at start-up.
 
+### Step 2b — Hybrid search: vector + BM25 keywords ✅
+
+**What we did:** Added keyword search (BM25) next to vector search, both
+inside Qdrant, and fused them with Reciprocal Rank Fusion (RRF). Rebuilt
+the index; each child now has two vectors.
+
+| Vector per child | Content | Finds | Misses |
+|---|---|---|---|
+| `dense` (768 numbers, MPNet) | meaning of heading + paragraph | paraphrases ("charged two times" → duplicate payment) | exact codes and numbers |
+| `bm25` (sparse: word ID → weight) | the words of heading + paragraph | exact words, codes, numbers (`429`) | synonyms |
+
+**What runs each search:**
+
+| Part | Model? | Technology | Where it runs |
+|---|---|---|---|
+| Dense (vector) search | **Yes: `sentence-transformers/all-mpnet-base-v2`**, revision `e8c3b32e`, 768 dimensions; selected in Phase 2 | `sentence-transformers` turns each chunk (at index time) and each question (at search time) into a vector, **with the same model**; Qdrant finds the nearest vectors by cosine similarity | model on CPU from the local HF cache; vectors in Qdrant (`dense`) |
+| Keyword (word) search | **No model.** BM25 is a formula, nothing is trained or downloaded | Our tokenizer and BM25 weights (`src/lexical.py`); Qdrant sparse vectors with `Modifier.IDF` compute the rarity of each word and the score | Qdrant (`bm25`) |
+| Combining both (hybrid) | No model | Qdrant `Prefetch` (10 candidates from each search) + `FusionQuery(RRF)`, by rank | Qdrant |
+| Evidence score for the threshold | — | Cosine similarity from the dense vectors, kept for every hit | computed after search |
+
+The embedding model does not search: it only turns text into vectors.
+Searching (dense and keyword) and fusing is done by Qdrant.
+
+**How BM25 works:** a scoring formula, not a model (no training, no
+download, deterministic). A chunk scores higher when it contains the
+question's words, and more when the word is rare in the corpus (IDF), when
+it repeats in the chunk with diminishing returns (`k1 = 1.2`), and less
+when the chunk is longer than average (`b = 0.75`).
+
+**Decisions:**
+- **BM25 inside Qdrant, not a separate library** (`rank-bm25`, `bm25s`):
+  one database, one rebuild, no new dependency, and the way large
+  systems run hybrid search. We compute the per-chunk term weights (TF,
+  `k1`, `b`); Qdrant computes IDF itself (`Modifier.IDF`).
+- **Tokenizer:** lowercase words and numbers (`[a-z0-9]+`), small English
+  stopword list removed, each word mapped to a stable integer ID (CRC32).
+  No stemming: "refund" and "refunds" are different words.
+- **Fusion with RRF:** Qdrant fetches 10 candidates from each search
+  (`HYBRID_CANDIDATES`) and combines them by rank, not by raw score, so
+  the different scales (cosine 0–1, BM25 0–∞) never mix.
+- **Cosine similarity kept for every hit:** the RRF score only orders the
+  results and is not a measure of evidence. Each hit also carries its
+  cosine similarity, and a parent's score is the best cosine of its
+  children. The evidence threshold (step 5) will use cosine.
+- **Three modes kept:** `dense`, `lexical`, `hybrid`; default `hybrid`
+  (`SEARCH_MODE` in `src/config.py`). `compare-models` stays dense-only,
+  because it measures the embedding model itself.
+- **Question without content words** (e.g. only stopwords): BM25 is
+  skipped and hybrid falls back to dense.
+
+**Why:** Support questions contain exact identifiers (error codes,
+invoice and policy numbers, product names) that embeddings blur; BM25
+matches them exactly. Embeddings cover paraphrases that BM25 misses.
+
+**Tools:** Qdrant sparse vectors with `Modifier.IDF`, Qdrant `Prefetch` +
+`FusionQuery(RRF)`, Python `re`, `zlib.crc32`.
+
+**Outputs:** `src/lexical.py` (tokenizer, BM25 document and query
+vectors); `src/retrieval.py` (two named vectors, `search_lexical`,
+`search_hybrid`, cosine per hit); `SearchHit.cosine` in `src/models.py`;
+`compare-search` command and `search --mode`; `tests/test_lexical.py`
+(12 tests, fake embedder); `tests/test_real_model.py` (+11 search
+tests with the real MPNet model, skipped if it is not cached).
+
+**Result / lesson:** 102 tests pass, none skipped. Real-model search tests
+(MPNet, in-memory index): each answerable calibration question (cal01–03)
+finds its document at rank 1 in all three modes (9 tests), hybrid finds
+`technical-api-limits` for `429`, and `billing-refunds` for the paraphrase
+"I got charged two times, can I get my money back?". These guard against
+regressions; they do not show that hybrid is better. Calibration only (MPNet, top 3;
+"best cosine" = highest cosine among the top 3):
+
+| Search | recall@3 | MRR@3 | lowest best cosine, answerable | highest best cosine, must abstain | gap |
+|---|---:|---:|---:|---:|---:|
+| dense | 1.000 | 1.000 | 0.495 | 0.427 | +0.068 |
+| lexical (BM25) | 1.000 | 1.000 | 0.495 | 0.332 | +0.164 |
+| hybrid | 1.000 | 1.000 | 0.495 | 0.427 | +0.068 |
+
+Extra checks with the `search` command:
+
+| Question | dense | lexical | hybrid |
+|---|---|---|---|
+| `429` | api-limits p1, p0 ✔ | api-limits p0, p1 ✔ | api-limits p1, p0 ✔ |
+| I got charged two times, can I get my money back? | billing-refunds ✔ | billing-refunds ✔ (1 hit) | billing-refunds ✔ |
+
+- **No measurable gain on this corpus:** all modes find the right
+  documents; the 3 answerable calibration questions are too easy to
+  show a difference. Hybrid is kept because it costs nothing here and
+  protects exact-code questions on a large corpus, where dense search
+  more often ranks a code-only match low. Re-measure on a larger set.
+- **Signal for abstention:** BM25 finds few or weak word matches for the
+  unsupported question (cal05: one hit, cosine 0.33). Word overlap may
+  help the applicability check (step 6).
+- Production: add stemming or lemmatisation and language-specific
+  stopwords (German/English corpora), and tune `k1`, `b` and the
+  candidate count on a labelled set.
+
 ## Phase 4 — Calibration
 
 Branch: `calibration`
@@ -455,6 +553,7 @@ Branch: `evaluation-report`
 | Chunk metadata | minimal vs. production fields | 10 fields per child + `parents` table, see Phase 1 |
 | Embedding model | `all-MiniLM-L6-v2`, `all-mpnet-base-v2`, `multilingual-e5-small` (all cached locally) | **`all-mpnet-base-v2`**, selected after comparing all three on calibration: MRR 1.000, gap +0.068 |
 | Vector backend | Qdrant local vs. FAISS | Qdrant local: stores metadata (payload) and filters by it; FAISS stores vectors only |
+| Search type | vector only vs. BM25 only vs. hybrid; BM25 in Qdrant vs. separate library | Hybrid (vector + BM25) inside Qdrant, fused with RRF; cosine kept per hit for the threshold. See Phase 3, Step 2b |
 | Abstention rule | score threshold, margin, keyword/applicability check | |
 | Generation | extractive only vs. + LLM provider | |
 | Relevance / faithfulness | deterministic rubric vs. LLM judge | |
@@ -474,11 +573,12 @@ Updated after every phase. Grouped for the presentation.
 | Data analysis | Python `re`, `statistics`, Jaccard similarity | Corpus profiling | 1 |
 | Parent store | SQLite (Python `sqlite3`) | Full section text per `parent_id` | 2 |
 | Embeddings | `sentence-transformers` 6.2.0; **selected model `all-mpnet-base-v2`** (compared with MiniLM and multilingual E5; pinned revisions, local cache) | Turn chunks and questions into vectors | 2 |
-| Vector database | Qdrant local mode (`qdrant-client`), cosine distance | Store and search child vectors + metadata | 2 |
-| Command line | Python `argparse` | `index`, `compare-models` and `search` commands | 2, 3 |
+| Vector database | Qdrant local mode (`qdrant-client`), cosine distance; sparse vectors with IDF | Store and search child vectors + metadata; dense and BM25 search | 2, 3 |
+| Command line | Python `argparse` | `index`, `compare-models`, `compare-search` and `search` commands | 2, 3 |
 | Test double | Fake hashing embedder | Fast tests without loading a model | 2 |
 | Input guard | Python `re`, Luhn checksum (production: Microsoft Presidio) | Small-talk replies, length limit, redaction of secrets and personal data | 3 |
 | Pipeline | `src/pipeline.py` (plain Python) | Runs the steps in order and stops early | 3 |
+| Keyword search | BM25 (own term weights, `zlib.crc32` word IDs), Qdrant RRF fusion | Exact words and codes; hybrid with vector search | 3 |
 
 ## Timeline
 
@@ -503,3 +603,5 @@ One line per step, in order. This is the story of the presentation.
 | 15 | 2026-12-10 | Merged Phases 1–2 into `main`, pushed; started Phase 3 branch | `retrieval-and-generation` |
 | 16 | 2026-12-10 | Built the input guard: small talk, length limit, redaction | `src/input_guard.py`, 39 tests |
 | 17 | 2026-12-10 | Connected the guard to search; added the `search` command | `src/pipeline.py`, 10 tests |
+| 18 | 2026-12-10 | Added BM25 keyword search in Qdrant, hybrid with RRF; compared 3 search modes on calibration | `src/lexical.py`, 12 tests |
+| 19 | 2026-12-10 | Added search tests with the real MPNet model | `tests/test_real_model.py`, 11 tests |

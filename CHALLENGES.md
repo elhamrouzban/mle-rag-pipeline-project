@@ -25,6 +25,25 @@ Copy this block for each new challenge.
 
 <!-- Add new entries below this line, newest first. -->
 
+### 2026-12-10 — Hybrid search shows no measurable gain, and its score is not evidence
+
+- **Area:** retrieval
+- **Status:** workaround
+- **Problem:** Dense, BM25 and hybrid search all reach recall@3 = 1.000 and
+  MRR@3 = 1.000 on calibration, so the benefit of hybrid cannot be shown.
+  In addition, the hybrid (RRF) score is built from ranks: it orders the
+  results but says nothing about how well the evidence matches, so it
+  cannot be used for the abstention threshold.
+- **Cause:** Only 3 answerable calibration questions, all easy for every
+  mode. RRF deliberately ignores raw scores so that cosine and BM25
+  scales can be combined.
+- **Solution:** Kept hybrid as default (no measured loss, protects
+  exact-code questions on large corpora). Every hit also keeps its cosine
+  similarity; the threshold will use cosine, not the RRF score.
+- **Lesson:** Separate the score that ranks results from the score that
+  measures evidence. A search improvement needs a test set large and hard
+  enough to show it; otherwise record it as unproven.
+
 ### 2026-12-10 — Input guard does not detect person names or addresses
 
 - **Area:** safety (input guard)

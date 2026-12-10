@@ -143,7 +143,9 @@ recorded phase by phase in [WORKFLOW.md](WORKFLOW.md).
 uv run python -m src index                 # rebuild Qdrant + SQLite from data/knowledge_base, print summary
 uv run python -m src index --model minilm  # use another embedding model: minilm | mpnet | e5
 uv run python -m src compare-models        # compare embedding models on calibration.json
-uv run python -m src search "<question>"   # input guard + top-3 chunks with scores
+uv run python -m src compare-search        # compare dense, BM25 and hybrid search on calibration.json
+uv run python -m src search "<question>"   # input guard + top-3 chunks (hybrid search)
+uv run python -m src search "<question>" --mode dense   # or: lexical | hybrid
 uv run pytest tests                        # run our tests
 ```
 
@@ -151,10 +153,37 @@ Our embedding model is `sentence-transformers/all-mpnet-base-v2`, selected
 after comparing it with `all-MiniLM-L6-v2` and `multilingual-e5-small` on the
 calibration set (see WORKFLOW.md, Phase 2).
 
-Embedding models are loaded from the local Hugging Face cache
-(`~/.cache/huggingface`), pinned to the revisions in
-[src/config.py](src/config.py). If a model is missing, the `index` command
-downloads it once. Generated files go to `storage/` (git-ignored).
+### Embedding model setup (required once)
+
+Models are not stored in this repository. They live in the local Hugging
+Face cache (`~/.cache/huggingface`), shared by all projects on the computer,
+pinned to the revisions in [src/config.py](src/config.py). Keyword search
+(BM25) needs no model.
+
+| Model | Size | Needed for |
+|---|---:|---|
+| `sentence-transformers/all-mpnet-base-v2` (our model) | ~420 MB | **required:** `index`, `search`, `compare-search`, real-model tests |
+| `sentence-transformers/all-MiniLM-L6-v2` | ~90 MB | optional: `compare-models` only (also used by `solution/`) |
+| `intfloat/multilingual-e5-small` | ~470 MB | optional: `compare-models` only |
+
+Download our model once (needs internet), then build the index:
+
+```bash
+uv run python -m src index    # downloads all-mpnet-base-v2 if missing, then builds storage/
+```
+
+After that everything runs offline: `search`, `compare-search` and
+`compare-models` only read the cache and never download. If the model is
+missing they stop with an error; run `index` first.
+
+**Tests:** most tests use a small fake embedder and run anywhere without a
+model. The tests in [tests/test_real_model.py](tests/test_real_model.py) use
+the real model: if it is not in the cache, pytest reports them as
+**skipped** (not run, reason `embedding model not cached`), not as failed.
+A "skipped" result therefore means "model missing", not "code broken".
+
+Generated files (Qdrant index, SQLite parent store) go to `storage/`
+(git-ignored); rebuild them with `index`.
 
 ## Reference Solution
 
