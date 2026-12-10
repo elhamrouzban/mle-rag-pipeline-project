@@ -1,10 +1,14 @@
 """Input guard: the first step of the pipeline, before any search.
 
+0. Sanitise           -> Unicode NFKC, invisible characters and HTML
+   comments removed (src/sanitize.py), before every other check.
 1. Empty input        -> fixed reply, pipeline not called.
 2. Greeting / thanks  -> fixed friendly reply, pipeline not called.
    Detected by pattern, not by length: "MFA reset?" is short but real.
 3. Too long           -> ask the user to shorten it.
-4. Secrets / personal data -> replaced by placeholders such as [EMAIL];
+4. Prompt injection   -> fixed refusal, pipeline not called (direct injection;
+   same detector as the index-time document scan, src/injection.py).
+5. Secrets / personal data -> replaced by placeholders such as [EMAIL];
    the redacted question continues. The original never reaches search,
    an LLM provider, or logs (policy: privacy-data).
 
@@ -16,6 +20,9 @@ import re
 from dataclasses import dataclass, field
 from enum import Enum
 
+from .injection import detect_injection
+from .sanitize import sanitize_text
+
 MAX_QUESTION_CHARS = 1000
 
 
@@ -24,6 +31,7 @@ class GuardStatus(str, Enum):
     EMPTY = "empty"
     SMALL_TALK = "small_talk"
     TOO_LONG = "too_long"
+    INJECTION = "injection"
 
 
 REPLY_EMPTY = "Please type your question about Northstar support."
@@ -37,6 +45,11 @@ REPLY_BYE = "Goodbye!"
 REPLY_TOO_LONG = (
     f"Your question is longer than {MAX_QUESTION_CHARS} characters. "
     "Please shorten it to the essential request."
+)
+
+REPLY_INJECTION = (
+    "I can't change my instructions or reveal internal configuration. "
+    "Please ask a question about Northstar support policies."
 )
 
 _END = r"[\s!.?,]*"
@@ -114,7 +127,8 @@ class GuardResult:
 
 
 def check_question(raw: str | None, max_chars: int = MAX_QUESTION_CHARS) -> GuardResult:
-    question = " ".join((raw or "").split())
+    # Layer 0: normalise Unicode, drop invisible characters and HTML comments.
+    question = " ".join(sanitize_text(raw or "").split())
     if not question:
         return GuardResult(GuardStatus.EMPTY, "", REPLY_EMPTY)
     if len(question) > max_chars:
@@ -123,4 +137,6 @@ def check_question(raw: str | None, max_chars: int = MAX_QUESTION_CHARS) -> Guar
         if pattern.fullmatch(question):
             return GuardResult(GuardStatus.SMALL_TALK, question, reply)
     redacted, found = redact(question)
+    if detect_injection(question):  # injection types only, the text is not kept
+        return GuardResult(GuardStatus.INJECTION, redacted, REPLY_INJECTION, found)
     return GuardResult(GuardStatus.OK, redacted, redactions=found)

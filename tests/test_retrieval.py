@@ -35,10 +35,10 @@ def test_retrieve_expands_children_to_unique_parents(built):
     parent_ids = [p.parent.parent_id for p in parents]
     assert len(parent_ids) == len(set(parent_ids))
     assert {h.child.parent_id for h in hits} == set(parent_ids)
-    for retrieved in parents:  # the full section contains every matched child
+    for retrieved in parents:  # the section contains every matched clean child
         for chunk_id in retrieved.matched_chunk_ids:
             child = next(c for c in built.children if c.chunk_id == chunk_id)
-            assert child.text in retrieved.parent.text
+            assert (child.text in retrieved.parent.text) != child.injection_detected
 
 
 def _hit(chunk_id: str, parent_id: str, score: float) -> SearchHit:

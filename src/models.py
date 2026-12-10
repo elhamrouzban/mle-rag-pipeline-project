@@ -12,8 +12,9 @@ class Parent:
     title: str
     heading_path: str  # "A > B" when headings are nested
     section_index: int
-    text: str  # all paragraphs of the section
+    text: str  # all clean paragraphs of the section (injection paragraphs removed)
     source_path: str
+    quarantined_paragraphs: int = 0  # paragraphs removed by the injection scan
 
 
 @dataclass(frozen=True)
@@ -31,6 +32,7 @@ class Child:
     chunk_index: int  # position in the whole document
     text: str
     source_path: str
+    injection_detected: bool = False  # set by the index-time scan; never used as evidence
 
     @property
     def embedding_text(self) -> str:

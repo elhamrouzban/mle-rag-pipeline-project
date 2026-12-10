@@ -8,6 +8,7 @@
 
 import argparse
 import json
+import logging
 import statistics
 from collections import Counter
 from dataclasses import asdict
@@ -42,6 +43,9 @@ def cmd_index(args: argparse.Namespace) -> None:
         print(f"Children (chunks) in Qdrant:  {index.count()}  -> {QDRANT_PATH}")
         tokens = [embedder.count_tokens(c.embedding_text) for c in built.children]
         print(f"Tokens per chunk: min {min(tokens)}, median {statistics.median(tokens)}, max {max(tokens)}")
+        flagged = [c.chunk_id for c in built.children if c.injection_detected]
+        print(f"Injection scan: {len(flagged)} chunk(s) flagged and left out of parent text"
+              + (f": {', '.join(flagged)}" if flagged else ""))
         print("Chunks per document:")
         for doc_id, n in sorted(Counter(c.document_id for c in built.children).items()):
             print(f"  {doc_id}: {n}")
@@ -151,6 +155,8 @@ def cmd_search(args: argparse.Namespace) -> None:
         for rank, hit in enumerate(result.hits, 1):
             print(f"{rank}. score {hit.score:.3f}  cosine {hit.cosine:.3f}  "
                   f"{hit.child.chunk_id}  ({hit.child.heading_path})")
+        for hit in result.blocked:
+            print(f"BLOCKED (prompt injection): {hit.child.chunk_id}  cosine {hit.cosine:.3f}")
     finally:
         retriever.index.close()
         retriever.parents.close()
@@ -180,6 +186,7 @@ def main() -> None:
     p_search.add_argument("--mode", choices=SEARCH_MODES, default=SEARCH_MODE)
     p_search.set_defaults(func=cmd_search)
 
+    logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
     args = parser.parse_args()
     args.func(args)
 
