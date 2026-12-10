@@ -25,6 +25,51 @@ Copy this block for each new challenge.
 
 <!-- Add new entries below this line, newest first. -->
 
+### 2026-12-10 — Local LLM is not reproducible even with temperature 0 and a seed
+
+- **Area:** evaluation / generation
+- **Status:** workaround
+- **Problem:** Two calibration runs with `temperature 0` and `seed 0` gave
+  a different wording for cal03 (same facts, same citation, same scores).
+  An evaluation that cannot be repeated exactly is hard to check.
+- **Cause:** Likely floating-point non-determinism in local GPU (Metal)
+  inference; temperature 0 removes sampling but not this. Whether Ollama's
+  OpenAI-compatible endpoint applies the seed was not verified separately.
+- **Solution:** Keep the extractive mode as the fully reproducible
+  baseline; in Phase 5 save every raw LLM answer of the final run to a file
+  and do the manual faithfulness review on exactly that text.
+- **Lesson:** "temperature 0" is not "deterministic". Store the outputs of
+  every evaluated LLM run; at scale, run several times and report the spread.
+
+### 2026-12-10 — Literal metrics undercount correct paraphrases
+
+- **Area:** evaluation
+- **Status:** open (documented limitation)
+- **Problem:** Answer relevance checks `required_terms` literally, and
+  literal faithfulness checks verbatim quotes. On calibration the LLM lost
+  0.5 on cal02 for leaving out "identity verification" (a real omission),
+  but a correct paraphrase such as "verify your identity" would lose the
+  same points. Literal faithfulness would fail every LLM answer.
+- **Cause:** Deterministic rubrics compare strings, not meaning.
+- **Solution:** Keep them (reproducible, explainable) but name them
+  honestly: relevance = "required-term coverage"; LLM faithfulness =
+  manual review with a written rubric, never aggregated automatically.
+- **Lesson:** Choose metrics you can explain; at scale add a semantic judge
+  (LLM or NLI) and measure the judge against human labels before trusting it.
+
+### 2026-12-10 — Calibration set too small to choose top_k from numbers
+
+- **Area:** threshold / evaluation
+- **Status:** workaround
+- **Problem:** recall@k and MRR are 1.0 at `top_k` 1, 3 and 5; the numbers
+  cannot separate the options.
+- **Cause:** 3 supported questions, each with one expected document.
+- **Solution:** Chose `top_k` 3 by principle (room for a second relevant
+  document, less noise than 5, re-rank gap unchanged) and wrote the reason
+  down; did not look at questions.json to decide.
+- **Lesson:** When the data cannot decide, decide by principle and record
+  it; do not "peek" at the test set.
+
 ### 2026-12-10 — Local "thinking" model needed 2 minutes per answer
 
 - **Area:** generation / performance

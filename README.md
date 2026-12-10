@@ -147,6 +147,7 @@ uv run python -m src compare-search        # compare dense, BM25 and hybrid sear
 uv run python -m src compare-rerank        # hybrid with vs. without re-ranking on calibration.json
 uv run python -m src calibrate-evidence    # choose step-5 thresholds on calibration.json (midpoint rule)
 uv run python -m src check-probes          # run our own probe questions with the frozen thresholds
+uv run python -m src calibrate             # Phase 4: score settings on calibration.json -> reports/calibration.md
 uv run python -m src ask "<question>"      # cited answer or abstention (full pipeline)
 uv run python -m src ask "<question>" --extractive   # force the no-key generator
 uv run python -m src ask "<question>" --provider ollama   # local LLM, no key
