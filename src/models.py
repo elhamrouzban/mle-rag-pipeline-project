@@ -52,12 +52,14 @@ class SearchHit:
 
     ``score`` ranks the hits of one search mode (cosine for dense, BM25 for
     keyword, RRF for hybrid); it is not comparable across modes.
-    ``cosine`` is always the semantic similarity, used for thresholds.
+    ``cosine`` is always the semantic similarity (bi-encoder).
+    ``rerank_score`` is the cross-encoder relevance (0-1) after step 4.
     """
 
     child: Child
     score: float
     cosine: float | None = None
+    rerank_score: float | None = None
 
 
 @dataclass(frozen=True)

@@ -26,6 +26,24 @@ SEARCH_MODES = ("dense", "lexical", "hybrid")
 SEARCH_MODE = "hybrid"
 HYBRID_CANDIDATES = 10
 
+# Re-ranking (pipeline step 4): fetch RERANK_CANDIDATES children, remove
+# flagged ones, let the cross-encoder score each (question, chunk) pair,
+# keep the best TOP_K.
+RERANK = True
+RERANK_CANDIDATES = 10
+
+
+@dataclass(frozen=True)
+class RerankerSpec:
+    name: str
+    revision: str
+
+
+RERANKER = RerankerSpec(
+    name="cross-encoder/ms-marco-MiniLM-L6-v2",  # ~91 MB weights, trained on MS MARCO search pairs
+    revision="233902d25c440f23af6f7d6e94d2946bac0bee0a",
+)
+
 
 @dataclass(frozen=True)
 class EmbeddingModelSpec:

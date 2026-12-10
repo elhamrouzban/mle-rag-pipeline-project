@@ -5,6 +5,7 @@ import pytest
 from src.config import CHUNK_MAX_TOKENS, DEFAULT_MODEL_KEY, EMBEDDING_MODELS, EVALUATION_DIR, SEARCH_MODES
 from src.evaluation import load_cases
 from src.indexing import build_index
+from src.pipeline import search
 
 try:
     from src.embeddings import SentenceTransformerEmbedder
@@ -66,3 +67,31 @@ def test_hybrid_finds_an_exact_error_code(retriever):
 def test_hybrid_finds_a_paraphrase(retriever):
     hits = retriever.search_children("I got charged two times, can I get my money back?", 3)
     assert hits[0].child.document_id == "billing-refunds"
+
+
+# --- Re-ranking with the real cross-encoder (skipped if not cached) ---
+
+try:
+    from src.reranker import CrossEncoderReranker
+
+    RERANKER = CrossEncoderReranker()
+except OSError:
+    RERANKER = None
+
+needs_reranker = pytest.mark.skipif(RERANKER is None, reason="re-ranker model not cached")
+
+
+@needs_reranker
+def test_reranker_scores_relevant_above_unrelated():
+    relevant, unrelated = RERANKER.score(
+        "How long does a password reset link stay valid?",
+        ["Password reset links expire after 20 minutes.", "Northstar refunds duplicate payments."],
+    )
+    assert 0.0 <= unrelated < 0.5 < relevant <= 1.0
+
+
+@needs_reranker
+@pytest.mark.parametrize("case", ANSWERABLE, ids=lambda c: c.id)
+def test_reranked_calibration_question_finds_its_document_first(retriever, case):
+    result = search(case.question, retriever, top_k=3, reranker=RERANKER)
+    assert result.hits[0].child.document_id in case.expected_sources
