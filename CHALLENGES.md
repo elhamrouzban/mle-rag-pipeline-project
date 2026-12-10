@@ -25,6 +25,63 @@ Copy this block for each new challenge.
 
 <!-- Add new entries below this line, newest first. -->
 
+### 2026-12-10 — Local "thinking" model needed 2 minutes per answer
+
+- **Area:** generation / performance
+- **Status:** solved
+- **Problem:** The first call to the local `qwen3.5:9b` took about 2
+  minutes and 1,350 completion tokens for a 3-sentence answer.
+- **Cause:** Qwen 3.5 is a reasoning ("thinking") model: it writes hidden
+  reasoning before the answer. `max_tokens` did not cap it, and
+  `extra_body={"think": false}` did not turn it off (899 tokens, 65 s).
+- **Solution:** `reasoning_effort: "none"` on Ollama's OpenAI-compatible
+  endpoint: 51 tokens, ~8 s, the same answer.
+- **Lesson:** Check whether a model "thinks" and measure tokens and time
+  per answer before choosing it; for short, evidence-bound answers,
+  reasoning adds cost without adding quality.
+
+### 2026-12-10 — Extractive answers sometimes quote the wrong sentences
+
+- **Area:** generation
+- **Status:** open for the no-key mode; LLM mode avoids it (Step 7b)
+- **Problem:** The extractive generator quotes the 2 sentences closest to
+  the question. It sometimes misses the key sentence or adds an unrelated
+  one: for "How should my integration handle rate limiting…?" it quotes
+  the 60-requests limit and the meaning of `429`, but not "wait and retry
+  using exponential backoff"; for "The email link to set a new password
+  says it no longer works." it misses "if the link has expired, request a
+  new link"; for an outage question it adds a sentence about planned
+  absences from a second document.
+- **Cause:** Sentence choice uses only embedding similarity to the
+  question. A sentence that *describes the situation* (the limit, the
+  status code) can be closer to the question than the sentence that
+  *answers* it (what to do). A fixed count of 2 also takes a second
+  sentence even when it is weak, and from any evidence document.
+- **Solution:** Pending. Options: an LLM writes the answer (optional mode,
+  already built); quote only sentences above a minimum similarity or only
+  from the top document; prefer sentences with action words ("should",
+  "must", "request"). Any change is decided before the final run, not
+  tuned on `questions.json`.
+- **Lesson:** Extraction guarantees faithful citations, not a useful
+  answer. "Closest to the question" is not the same as "answers the
+  question".
+
+### 2026-12-10 — LLM mode cannot be tested live (no API key)
+
+- **Area:** generation / setup
+- **Status:** solved (local Ollama model, Step 7b)
+- **Problem:** `.env` has no provider key, so the LLM generator has only
+  been tested with a fake chat model (JSON parsing, `applies` flag,
+  citation rejection, fallback, prompt contents). No real model has been
+  called.
+- **Cause:** Keys are optional by design (rule 7); none has been added.
+- **Solution:** A local LLM was already installed: Ollama with
+  `qwen3.5:9b`. Added an `ollama` provider (no key, data stays local).
+  Live run: all 6 calibration questions correct, every citation valid.
+  Hosted providers remain untested live until a key is added.
+- **Lesson:** Fake models test the plumbing, not the model's behaviour
+  (whether it follows the prompt, the JSON format and the citation rule).
+
 ### 2026-12-10 — Frozen threshold refuses informal paraphrases; BM25 promotes common words
 
 - **Area:** threshold / retrieval

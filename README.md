@@ -147,6 +147,9 @@ uv run python -m src compare-search        # compare dense, BM25 and hybrid sear
 uv run python -m src compare-rerank        # hybrid with vs. without re-ranking on calibration.json
 uv run python -m src calibrate-evidence    # choose step-5 thresholds on calibration.json (midpoint rule)
 uv run python -m src check-probes          # run our own probe questions with the frozen thresholds
+uv run python -m src ask "<question>"      # cited answer or abstention (full pipeline)
+uv run python -m src ask "<question>" --extractive   # force the no-key generator
+uv run python -m src ask "<question>" --provider ollama   # local LLM, no key
 uv run python -m src search "<question>"   # input guard + top-3 chunks (hybrid search)
 uv run python -m src search "<question>" --mode dense   # or: lexical | hybrid
 uv run python -m src search "<question>" --no-rerank    # skip the cross-encoder re-ranking
@@ -156,6 +159,24 @@ uv run pytest tests                        # run our tests
 Our embedding model is `sentence-transformers/all-mpnet-base-v2`, selected
 after comparing it with `all-MiniLM-L6-v2` and `multilingual-e5-small` on the
 calibration set (see WORKFLOW.md, Phase 2).
+
+### Answer generation: no key or LLM
+
+`ask` runs the full pipeline and prints the answer with `[document-id]`
+citations, or an abstention.
+
+- **No API key (default):** the deterministic extractive generator quotes
+  the two policy sentences closest to the question. Works offline.
+- **With an LLM:** set `LLM_PROVIDER` and the matching key in `.env`
+  (`groq`, `mistral`, `openai`, `google` or `openrouter`; see
+  `.env.example`). Keys live only in `.env`, which is git-ignored. If the
+  provider fails or its answer cites a document that was not retrieved,
+  the extractive generator answers instead.
+- **Local LLM, no key:** with [Ollama](https://ollama.com) running and the
+  model pulled (`ollama pull qwen3.5:9b`, ~7.6 GB), use
+  `ask --provider ollama` or set `LLM_PROVIDER=ollama` in `.env`
+  (`OLLAMA_MODEL` selects another model). Nothing leaves the computer;
+  about 5–9 s per answer on a laptop.
 
 ### Model setup (required once)
 
