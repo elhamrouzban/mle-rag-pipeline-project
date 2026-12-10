@@ -23,3 +23,6 @@ Thumbs.db
 storage/
 solution/reports/*.json
 !solution/reports/reference_evaluation.md
+
+# Personal presentation files (kept local, not pushed)
+presentation/
