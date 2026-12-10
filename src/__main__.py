@@ -2,7 +2,8 @@
 
     uv run python -m src index [--model minilm|mpnet|e5]
     uv run python -m src compare-models
-    uv run python -m src search "<question>"
+    uv run python -m src compare-search
+    uv run python -m src search "<question>" [--mode dense|lexical|hybrid]
 """
 
 import argparse
@@ -17,6 +18,8 @@ from .config import (
     EVALUATION_DIR,
     PARENT_DB_PATH,
     QDRANT_PATH,
+    SEARCH_MODE,
+    SEARCH_MODES,
     TOP_K,
 )
 from .embeddings import SentenceTransformerEmbedder
@@ -64,7 +67,8 @@ def cmd_compare(args: argparse.Namespace) -> None:
         try:
             per_case = {}
             for case in cases:
-                hits = built.retriever.search_children(case.question, args.top_k)
+                # Model comparison is dense-only: it measures the embedding model itself.
+                hits = built.retriever.search_children(case.question, args.top_k, mode="dense")
                 per_case[case.id] = (hits, case)
             recall = statistics.mean(
                 recall_at_k(per_case[c.id][0], c.expected_sources) for c in answerable
@@ -91,6 +95,41 @@ def cmd_compare(args: argparse.Namespace) -> None:
         print(f"| `{name}` | {recall:.3f} | {mrr:.3f} | {lo:.3f} | {hi:.3f} | {lo - hi:+.3f} |")
 
 
+def cmd_compare_search(args: argparse.Namespace) -> None:
+    """Compare dense, BM25 and hybrid search on the calibration set (never on the final set)."""
+
+    cases = load_cases(EVALUATION_DIR / "calibration.json")
+    answerable = [c for c in cases if not c.should_abstain]
+    abstain = [c for c in cases if c.should_abstain]
+    spec = EMBEDDING_MODELS[DEFAULT_MODEL_KEY]
+    built = build_index(SentenceTransformerEmbedder(spec, local_files_only=True))  # in memory
+    rows = []
+    try:
+        for mode in args.modes:
+            hits = {c.id: built.retriever.search_children(c.question, args.top_k, mode) for c in cases}
+            # Evidence strength = best cosine among the top-k (what a threshold would see).
+            best = {cid: max((h.cosine for h in hs), default=0.0) for cid, hs in hits.items()}
+            recall = statistics.mean(recall_at_k(hits[c.id], c.expected_sources) for c in answerable)
+            mrr = statistics.mean(reciprocal_rank(hits[c.id], c.expected_sources) for c in answerable)
+            lo = min(best[c.id] for c in answerable)
+            hi = max(best[c.id] for c in abstain)
+            rows.append((mode, recall, mrr, lo, hi))
+            print(f"\n== {mode}")
+            for case in cases:
+                label = "abstain" if case.should_abstain else ",".join(case.expected_sources)
+                docs = ", ".join(f"{h.child.document_id}({h.cosine:.2f})" for h in hits[case.id])
+                print(f"  {case.id} [{label}] -> {docs}")
+    finally:
+        built.close()
+
+    print(f"\nModel: {spec.name}. Scores in brackets and below are cosine similarity.")
+    print(f"| Search | recall@{args.top_k} | MRR@{args.top_k} | lowest best cosine, answerable | "
+          "highest best cosine, must abstain | gap |")
+    print("|---|---:|---:|---:|---:|---:|")
+    for mode, recall, mrr, lo, hi in rows:
+        print(f"| {mode} | {recall:.3f} | {mrr:.3f} | {lo:.3f} | {hi:.3f} | {lo - hi:+.3f} |")
+
+
 def cmd_search(args: argparse.Namespace) -> None:
     """Run steps 1-2 (input guard, search) on one question against the stored index."""
 
@@ -99,7 +138,7 @@ def cmd_search(args: argparse.Namespace) -> None:
         SentenceTransformerEmbedder(spec, local_files_only=True), QDRANT_PATH, PARENT_DB_PATH
     )
     try:
-        result = search(args.question, retriever, args.top_k)
+        result = search(args.question, retriever, args.top_k, args.mode)
         guard = result.guard
         redacted = ", ".join(guard.redactions) or "none"
         print(f"Guard: {guard.status.value}  redacted: {redacted}")
@@ -107,8 +146,11 @@ def cmd_search(args: argparse.Namespace) -> None:
             print(f"Reply (no search): {guard.reply}")
             return
         print(f"Question sent to search: {guard.question}")
+        print(f"Search mode: {args.mode}  (rank score: "
+              f"{ {'dense': 'cosine', 'lexical': 'BM25', 'hybrid': 'RRF'}[args.mode] })")
         for rank, hit in enumerate(result.hits, 1):
-            print(f"{rank}. {hit.score:.3f}  {hit.child.chunk_id}  ({hit.child.heading_path})")
+            print(f"{rank}. score {hit.score:.3f}  cosine {hit.cosine:.3f}  "
+                  f"{hit.child.chunk_id}  ({hit.child.heading_path})")
     finally:
         retriever.index.close()
         retriever.parents.close()
@@ -127,9 +169,15 @@ def main() -> None:
     p_cmp.add_argument("--top-k", type=int, default=TOP_K)
     p_cmp.set_defaults(func=cmd_compare)
 
+    p_cs = sub.add_parser("compare-search", help="Compare dense, BM25 and hybrid on calibration")
+    p_cs.add_argument("--modes", nargs="+", choices=SEARCH_MODES, default=list(SEARCH_MODES))
+    p_cs.add_argument("--top-k", type=int, default=TOP_K)
+    p_cs.set_defaults(func=cmd_compare_search)
+
     p_search = sub.add_parser("search", help="Input guard + search for one question")
     p_search.add_argument("question")
     p_search.add_argument("--top-k", type=int, default=TOP_K)
+    p_search.add_argument("--mode", choices=SEARCH_MODES, default=SEARCH_MODE)
     p_search.set_defaults(func=cmd_search)
 
     args = parser.parse_args()
