@@ -7,6 +7,7 @@
     uv run python -m src calibrate-evidence
     uv run python -m src check-probes
     uv run python -m src calibrate [--providers extractive ollama]
+    uv run python -m src evaluate [--providers extractive ollama]
     uv run python -m src ask "<question>" [--extractive] [--provider ollama]
     uv run python -m src search "<question>" [--mode dense|lexical|hybrid] [--no-rerank]
 """
@@ -15,8 +16,10 @@ import argparse
 import json
 import logging
 import statistics
+import subprocess
 from collections import Counter
 from dataclasses import asdict
+from datetime import datetime
 
 from .config import (
     DEFAULT_MODEL_KEY,
@@ -258,6 +261,58 @@ def _fmt(value) -> str:
     return f"{value:.3f}"
 
 
+def _run_modes(cases, retriever, embedder, reranker, providers):
+    """Full pipeline on every case, once per generation mode: [(mode, rows, summary)]."""
+
+    extractive = ExtractiveGenerator(embedder)
+    runs = []
+    for name in providers:
+        generator = extractive if name == "extractive" else llm_from_env(name)
+        if generator is None:
+            runs.append((f"{name}: skipped (no API key in .env)", [], None))
+            continue
+        rows = [score_case(c, answer(c.question, retriever, generator, reranker=reranker,
+                                     fallback=extractive), TOP_K) for c in cases]
+        runs.append((generator.mode, rows, summarize(rows)))
+    return runs
+
+
+def _result_tables(runs) -> list[str]:
+    """Per-question table per mode, then one summary table (markdown lines)."""
+
+    out = []
+    for mode, rows, _ in runs:
+        out += [f"### {mode}", ""]
+        if not rows:
+            continue
+        out += ["| Case | Expected | Status | Mode used | Retrieved | Decision | Recall | RR | "
+                "Relevance | Citation | Literal support | Answer |",
+                "|---|---|---|---|---|---|---:|---:|---:|---|---|---|"]
+        for r in rows:
+            a = r.answer
+            expected = "abstain" if r.case.should_abstain else ",".join(r.case.expected_sources)
+            text = a.text.replace("|", "\\|").replace("\n", " ")
+            out.append(
+                f"| {r.case.id} | {expected} | {a.status}{' (' + a.reason + ')' if a.reason else ''} | "
+                f"{a.mode or '-'} | {', '.join(a.retrieved[:TOP_K]) or '-'} | "
+                f"{_fmt(r.decision_correct)} | {_fmt(r.recall)} | {_fmt(r.reciprocal_rank)} | "
+                f"{_fmt(r.relevance)} | {_fmt(r.citation_correct)} | {_fmt(r.faithful)} | {text} |")
+        out.append("")
+    out += ["## Summary", "",
+            "| Generation | Decision accuracy | Answered when supported | Abstained when unsupported | "
+            f"recall@{TOP_K} | MRR@{TOP_K} | Answer relevance | Citation correctness | Faithfulness (literal) |",
+            "|---|---:|---:|---:|---:|---:|---:|---:|---|"]
+    for mode, rows, s in runs:
+        if s is None:
+            continue
+        faith = (_fmt(s.faithfulness) if s.faithfulness is not None
+                 else f"manual review ({s.needs_review} answers)")
+        out.append(f"| {mode} | {_fmt(s.decision_accuracy)} | {_fmt(s.answered_when_supported)} | "
+                   f"{_fmt(s.abstained_when_unsupported)} | {_fmt(s.recall)} | {_fmt(s.mrr)} | "
+                   f"{_fmt(s.relevance)} | {_fmt(s.citation_correctness)} | {faith} |")
+    return out
+
+
 def cmd_calibrate(args: argparse.Namespace) -> None:
     """Phase 4: score settings on calibration.json only and write the evidence."""
 
@@ -295,41 +350,8 @@ def cmd_calibrate(args: argparse.Namespace) -> None:
         # B. Full pipeline with the frozen settings, per generation mode.
         out += ["", f"## B. Full pipeline, frozen settings (top_k {TOP_K}, thresholds cosine "
                 f"{EVIDENCE_MIN_COSINE} / re-rank {EVIDENCE_MIN_RERANK})", ""]
-        extractive = ExtractiveGenerator(embedder)
-        summary_rows = []
-        for name in args.providers:
-            generator = extractive if name == "extractive" else llm_from_env(name)
-            if generator is None:
-                out += [f"### {name}: skipped (no API key in .env)", ""]
-                continue
-            rows = [score_case(c, answer(c.question, built.retriever, generator, reranker=reranker,
-                                         fallback=extractive), TOP_K) for c in cases]
-            s = summarize(rows)
-            summary_rows.append((generator.mode, s))
-            out += [f"### {generator.mode}", "",
-                    "| Case | Expected | Status | Mode used | Retrieved | Decision | Recall | RR | "
-                    "Relevance | Citation | Literal support | Answer |",
-                    "|---|---|---|---|---|---|---:|---:|---:|---|---|---|"]
-            for r in rows:
-                a = r.answer
-                expected = "abstain" if r.case.should_abstain else ",".join(r.case.expected_sources)
-                text = a.text.replace("|", "\\|").replace("\n", " ")
-                out.append(
-                    f"| {r.case.id} | {expected} | {a.status}{' (' + a.reason + ')' if a.reason else ''} | "
-                    f"{a.mode or '-'} | {', '.join(a.retrieved[:TOP_K]) or '-'} | "
-                    f"{_fmt(r.decision_correct)} | {_fmt(r.recall)} | {_fmt(r.reciprocal_rank)} | "
-                    f"{_fmt(r.relevance)} | {_fmt(r.citation_correct)} | {_fmt(r.faithful)} | {text} |")
-            out.append("")
-        out += ["## C. Summary", "",
-                "| Generation | Decision accuracy | Answered when supported | Abstained when unsupported | "
-                "recall@k | MRR | Answer relevance | Citation correctness | Faithfulness (literal) |",
-                "|---|---:|---:|---:|---:|---:|---:|---:|---|"]
-        for mode, s in summary_rows:
-            faith = (_fmt(s.faithfulness) if s.faithfulness is not None
-                     else f"manual review ({s.needs_review} answers)")
-            out.append(f"| {mode} | {_fmt(s.decision_accuracy)} | {_fmt(s.answered_when_supported)} | "
-                       f"{_fmt(s.abstained_when_unsupported)} | {_fmt(s.recall)} | {_fmt(s.mrr)} | "
-                       f"{_fmt(s.relevance)} | {_fmt(s.citation_correctness)} | {faith} |")
+        runs = _run_modes(cases, built.retriever, embedder, reranker, args.providers)
+        out += _result_tables(runs)
     finally:
         built.close()
 
@@ -340,6 +362,46 @@ def cmd_calibrate(args: argparse.Namespace) -> None:
         path.parent.mkdir(exist_ok=True)
         path.write_text(text, encoding="utf-8")
         print(f"Written to {path.relative_to(PROJECT_ROOT)}")
+
+
+def cmd_evaluate(args: argparse.Namespace) -> None:
+    """Phase 5: run questions.json ONCE with the frozen settings and save everything."""
+
+    answers_path = PROJECT_ROOT / "reports" / "evaluation_answers.json"
+    if answers_path.exists() and not args.force:
+        raise SystemExit(f"{answers_path.relative_to(PROJECT_ROOT)} exists: the final set was "
+                         "already run. Settings are frozen; do not re-run to tune (use --force "
+                         "only to reproduce, and say so in the report).")
+    commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True,
+                            text=True, cwd=PROJECT_ROOT).stdout.strip() or "unknown"
+    started = datetime.now().isoformat(timespec="seconds")
+    cases = load_cases(EVALUATION_DIR / "questions.json")
+    embedder = SentenceTransformerEmbedder(EMBEDDING_MODELS[DEFAULT_MODEL_KEY], local_files_only=True)
+    reranker = CrossEncoderReranker()
+    built = build_index(embedder)  # in memory, rebuilt from the documents
+    try:
+        runs = _run_modes(cases, built.retriever, embedder, reranker, args.providers)
+    finally:
+        built.close()
+
+    header = ["# Final evaluation results (questions.json)", "",
+              f"Run once on {started}, code commit `{commit}`, with the settings frozen in Phase 4 "
+              f"(top_k {TOP_K}, thresholds cosine {EVIDENCE_MIN_COSINE} / re-rank "
+              f"{EVIDENCE_MIN_RERANK}). Written by `uv run python -m src evaluate`.", ""]
+    text = "\n".join(header + _result_tables(runs)) + "\n"
+    answers_path.parent.mkdir(exist_ok=True)
+    (PROJECT_ROOT / "reports" / "evaluation_results.md").write_text(text, encoding="utf-8")
+    raw = {"run_at": started, "commit": commit, "modes": [
+        {"mode": mode, "answers": [
+            {"id": r.case.id, "question": r.case.question, "status": r.answer.status,
+             "reason": r.answer.reason, "mode_used": r.answer.mode, "text": r.answer.text,
+             "citations": r.answer.citations, "retrieved": r.answer.retrieved,
+             "evidence": [asdict(e) for e in r.answer.evidence]}
+            for r in rows]}
+        for mode, rows, _ in runs]}
+    answers_path.write_text(json.dumps(raw, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    print(text)
+    print("Written to reports/evaluation_results.md and reports/evaluation_answers.json")
 
 
 def cmd_ask(args: argparse.Namespace) -> None:
@@ -433,6 +495,12 @@ def main() -> None:
     p_cal.add_argument("--no-write", dest="write", action="store_false",
                        help="print only; do not write reports/calibration.md")
     p_cal.set_defaults(func=cmd_calibrate)
+
+    p_ev = sub.add_parser("evaluate", help="Phase 5: run questions.json once, frozen settings")
+    p_ev.add_argument("--providers", nargs="+", default=["extractive", "ollama"])
+    p_ev.add_argument("--force", action="store_true",
+                      help="run again although results exist (reproduction only)")
+    p_ev.set_defaults(func=cmd_evaluate)
 
     p_ask = sub.add_parser("ask", help="Answer a question with citations, or abstain")
     p_ask.add_argument("question")
