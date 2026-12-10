@@ -19,6 +19,13 @@ PARENT_DB_PATH = STORAGE_DIR / "parents.sqlite"
 CHUNK_MAX_TOKENS = 200
 TOP_K = 3
 
+# Search: "dense" (meaning), "lexical" (BM25 keywords) or "hybrid" (both,
+# fused with Reciprocal Rank Fusion). Hybrid fetches this many candidates
+# from each search before fusing.
+SEARCH_MODES = ("dense", "lexical", "hybrid")
+SEARCH_MODE = "hybrid"
+HYBRID_CANDIDATES = 10
+
 
 @dataclass(frozen=True)
 class EmbeddingModelSpec:

@@ -46,10 +46,16 @@ class Child:
 
 @dataclass(frozen=True)
 class SearchHit:
-    """One retrieved child with its similarity score."""
+    """One retrieved child.
+
+    ``score`` ranks the hits of one search mode (cosine for dense, BM25 for
+    keyword, RRF for hybrid); it is not comparable across modes.
+    ``cosine`` is always the semantic similarity, used for thresholds.
+    """
 
     child: Child
     score: float
+    cosine: float | None = None
 
 
 @dataclass(frozen=True)
@@ -57,5 +63,5 @@ class RetrievedParent:
     """A parent section returned to the generator, with the evidence that found it."""
 
     parent: Parent
-    best_score: float  # highest score among its retrieved children
+    best_score: float  # highest cosine similarity among its retrieved children
     matched_chunk_ids: tuple[str, ...]

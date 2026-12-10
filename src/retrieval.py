@@ -1,7 +1,12 @@
 """Qdrant child index and the parent-document retriever.
 
-Search flow:  question -> vector -> top-k children (Qdrant)
-              -> deduplicate by parent_id -> full sections (SQLite)
+Each child has two vectors in Qdrant:
+  "dense" - MPNet embedding (meaning), cosine distance
+  "bm25"  - sparse keyword weights (exact words, codes, numbers), IDF by Qdrant
+
+Search flow:  question -> dense and/or BM25 search -> RRF fusion (hybrid)
+              -> top-k children -> deduplicate by parent_id
+              -> full sections (SQLite)
 """
 
 from pathlib import Path
@@ -10,15 +15,19 @@ from uuid import NAMESPACE_URL, uuid5
 import numpy as np
 from qdrant_client import QdrantClient, models
 
+from .config import HYBRID_CANDIDATES, SEARCH_MODE, SEARCH_MODES
 from .embeddings import Embedder
+from .lexical import document_vectors, query_vector
 from .models import Child, RetrievedParent, SearchHit
 from .parent_store import ParentStore
 
 COLLECTION = "northstar_children"
+DENSE = "dense"
+SPARSE = "bm25"
 
 
 class ChildIndex:
-    """Vectors of all children plus their metadata (payload) in local Qdrant."""
+    """Dense + BM25 vectors of all children plus their metadata (payload) in local Qdrant."""
 
     def __init__(self, dimension: int, path: Path | None = None) -> None:
         """``path=None`` keeps the collection in memory."""
@@ -35,30 +44,80 @@ class ChildIndex:
             self.client.delete_collection(COLLECTION)
         self.client.create_collection(
             COLLECTION,
-            vectors_config=models.VectorParams(
-                size=self.dimension, distance=models.Distance.COSINE
-            ),
+            vectors_config={
+                DENSE: models.VectorParams(size=self.dimension, distance=models.Distance.COSINE)
+            },
+            sparse_vectors_config={SPARSE: models.SparseVectorParams(modifier=models.Modifier.IDF)},
         )
+        sparse = document_vectors([c.embedding_text for c in children])
         self.client.upsert(
             COLLECTION,
             points=[
                 models.PointStruct(
                     id=str(uuid5(NAMESPACE_URL, child.chunk_id)),
-                    vector=vector.tolist(),
+                    vector={DENSE: vector.tolist(), SPARSE: keywords},
                     payload=child.payload(),
                 )
-                for child, vector in zip(children, vectors, strict=True)
+                for child, vector, keywords in zip(children, vectors, sparse, strict=True)
             ],
         )
 
     def search(self, query_vector: np.ndarray, limit: int) -> list[SearchHit]:
+        """Dense (semantic) search only."""
+
         response = self.client.query_points(
-            COLLECTION, query=query_vector.tolist(), limit=limit, with_payload=True
+            COLLECTION, query=query_vector.tolist(), using=DENSE, limit=limit, with_payload=True
         )
         return [
-            SearchHit(child=Child(**point.payload), score=float(point.score))
-            for point in response.points
+            SearchHit(child=Child(**p.payload), score=float(p.score), cosine=float(p.score))
+            for p in response.points
         ]
+
+    def search_lexical(
+        self, question: str, limit: int, dense_query: np.ndarray | None = None
+    ) -> list[SearchHit]:
+        """BM25 keyword search only. Empty when the question has no content words."""
+
+        sparse = query_vector(question)
+        if sparse is None:
+            return []
+        response = self.client.query_points(
+            COLLECTION, query=sparse, using=SPARSE, limit=limit,
+            with_payload=True, with_vectors=[DENSE],
+        )
+        return self._hits(response.points, dense_query)
+
+    def search_hybrid(
+        self, dense_query: np.ndarray, question: str, limit: int,
+        candidates: int = HYBRID_CANDIDATES,
+    ) -> list[SearchHit]:
+        """Dense and BM25 candidates fused with Reciprocal Rank Fusion (RRF).
+
+        RRF uses ranks, not raw scores, so cosine and BM25 scales never mix.
+        """
+
+        prefetch = [models.Prefetch(query=dense_query.tolist(), using=DENSE, limit=candidates)]
+        sparse = query_vector(question)
+        if sparse is not None:
+            prefetch.append(models.Prefetch(query=sparse, using=SPARSE, limit=candidates))
+        response = self.client.query_points(
+            COLLECTION, prefetch=prefetch, query=models.FusionQuery(fusion=models.Fusion.RRF),
+            limit=limit, with_payload=True, with_vectors=[DENSE],
+        )
+        return self._hits(response.points, dense_query)
+
+    @staticmethod
+    def _hits(points, dense_query: np.ndarray | None) -> list[SearchHit]:
+        """Attach the cosine similarity, so thresholds work in every mode."""
+
+        hits = []
+        for p in points:
+            cosine = None
+            if dense_query is not None:
+                stored = np.asarray(p.vector[DENSE])  # Qdrant stores cosine vectors normalised
+                cosine = float(stored @ dense_query / (np.linalg.norm(dense_query) or 1.0))
+            hits.append(SearchHit(child=Child(**p.payload), score=float(p.score), cosine=cosine))
+        return hits
 
     def count(self) -> int:
         return self.client.count(COLLECTION).count
@@ -66,20 +125,29 @@ class ChildIndex:
     def stored_dimension(self) -> int:
         """Vector size of the existing collection (to catch a model mismatch)."""
 
-        return self.client.get_collection(COLLECTION).config.params.vectors.size
+        return self.client.get_collection(COLLECTION).config.params.vectors[DENSE].size
 
     def close(self) -> None:
         self.client.close()
 
 
 def group_by_parent(hits: list[SearchHit]) -> list[tuple[str, float, tuple[str, ...]]]:
-    """Deduplicate hits by parent, keeping rank order of each parent's best child."""
+    """Deduplicate hits by parent, keeping rank order of each parent's best child.
+
+    The parent's score is the highest cosine similarity of its children (the
+    raw score only when no cosine is known), so it stays comparable across
+    search modes and usable for the evidence threshold.
+    """
 
     groups: dict[str, list[SearchHit]] = {}
     for hit in hits:  # hits arrive best-first
         groups.setdefault(hit.child.parent_id, []).append(hit)
     return [
-        (parent_id, group[0].score, tuple(h.child.chunk_id for h in group))
+        (
+            parent_id,
+            max(h.cosine if h.cosine is not None else h.score for h in group),
+            tuple(h.child.chunk_id for h in group),
+        )
         for parent_id, group in groups.items()
     ]
 
@@ -92,13 +160,24 @@ class Retriever:
         self.index = index
         self.parents = parents
 
-    def search_children(self, question: str, top_k: int) -> list[SearchHit]:
-        return self.index.search(self.embedder.embed_query(question), top_k)
+    def search_children(
+        self, question: str, top_k: int, mode: str = SEARCH_MODE
+    ) -> list[SearchHit]:
+        if mode not in SEARCH_MODES:
+            raise ValueError(f"Unknown search mode {mode!r}; use one of {SEARCH_MODES}")
+        dense_query = self.embedder.embed_query(question)
+        if mode == "dense":
+            return self.index.search(dense_query, top_k)
+        if mode == "lexical":
+            return self.index.search_lexical(question, top_k, dense_query)
+        return self.index.search_hybrid(dense_query, question, top_k)
 
-    def retrieve(self, question: str, top_k: int) -> tuple[list[SearchHit], list[RetrievedParent]]:
+    def retrieve(
+        self, question: str, top_k: int, mode: str = SEARCH_MODE
+    ) -> tuple[list[SearchHit], list[RetrievedParent]]:
         """Return the raw child hits (for metrics) and the expanded parents (for generation)."""
 
-        hits = self.search_children(question, top_k)
+        hits = self.search_children(question, top_k, mode)
         grouped = group_by_parent(hits)
         sections = self.parents.get_many([parent_id for parent_id, _, _ in grouped])
         return hits, [

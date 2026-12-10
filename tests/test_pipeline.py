@@ -12,9 +12,9 @@ class SpyRetriever:
         self.retriever = retriever
         self.questions: list[str] = []
 
-    def search_children(self, question, top_k):
+    def search_children(self, question, top_k, mode="hybrid"):
         self.questions.append(question)
-        return self.retriever.search_children(question, top_k)
+        return self.retriever.search_children(question, top_k, mode)
 
 
 @pytest.fixture
