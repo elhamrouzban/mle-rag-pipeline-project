@@ -144,8 +144,10 @@ uv run python -m src index                 # rebuild Qdrant + SQLite from data/k
 uv run python -m src index --model minilm  # use another embedding model: minilm | mpnet | e5
 uv run python -m src compare-models        # compare embedding models on calibration.json
 uv run python -m src compare-search        # compare dense, BM25 and hybrid search on calibration.json
+uv run python -m src compare-rerank        # hybrid with vs. without re-ranking on calibration.json
 uv run python -m src search "<question>"   # input guard + top-3 chunks (hybrid search)
 uv run python -m src search "<question>" --mode dense   # or: lexical | hybrid
+uv run python -m src search "<question>" --no-rerank    # skip the cross-encoder re-ranking
 uv run pytest tests                        # run our tests
 ```
 
@@ -153,7 +155,7 @@ Our embedding model is `sentence-transformers/all-mpnet-base-v2`, selected
 after comparing it with `all-MiniLM-L6-v2` and `multilingual-e5-small` on the
 calibration set (see WORKFLOW.md, Phase 2).
 
-### Embedding model setup (required once)
+### Model setup (required once)
 
 Models are not stored in this repository. They live in the local Hugging
 Face cache (`~/.cache/huggingface`), shared by all projects on the computer,
@@ -165,6 +167,7 @@ pinned to the revisions in [src/config.py](src/config.py). Keyword search
 | `sentence-transformers/all-mpnet-base-v2` (our model) | ~420 MB | **required:** `index`, `search`, `compare-search`, real-model tests |
 | `sentence-transformers/all-MiniLM-L6-v2` | ~90 MB | optional: `compare-models` only (also used by `solution/`) |
 | `intfloat/multilingual-e5-small` | ~470 MB | optional: `compare-models` only |
+| `cross-encoder/ms-marco-MiniLM-L6-v2` (our re-ranker) | ~88 MB | **required:** `search` (unless `--no-rerank`), `compare-rerank`, real re-ranker tests |
 
 Download our model once (needs internet), then build the index:
 
@@ -172,8 +175,16 @@ Download our model once (needs internet), then build the index:
 uv run python -m src index    # downloads all-mpnet-base-v2 if missing, then builds storage/
 ```
 
-After that everything runs offline: `search`, `compare-search` and
-`compare-models` only read the cache and never download. If the model is
+Download the re-ranker once, **only the files it needs** (a plain
+`snapshot_download` also fetches ONNX, OpenVINO, Flax and PyTorch copies,
+about 850 MB):
+
+```bash
+uv run python -c "from huggingface_hub import snapshot_download; snapshot_download('cross-encoder/ms-marco-MiniLM-L6-v2', revision='233902d25c440f23af6f7d6e94d2946bac0bee0a', allow_patterns=['config.json', 'model.safetensors', 'tokenizer.json', 'tokenizer_config.json', 'vocab.txt', 'special_tokens_map.json'])"
+```
+
+After that everything runs offline: `search`, `compare-search`,
+`compare-rerank` and `compare-models` only read the cache and never download. If the model is
 missing they stop with an error; run `index` first.
 
 **Tests:** most tests use a small fake embedder and run anywhere without a

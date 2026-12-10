@@ -25,6 +25,42 @@ Copy this block for each new challenge.
 
 <!-- Add new entries below this line, newest first. -->
 
+### 2026-12-10 — Re-ranker fails on paraphrased questions
+
+- **Area:** retrieval / threshold
+- **Status:** open (decide in step 5 / Phase 4)
+- **Problem:** On calibration the cross-encoder score separates answerable
+  (≥ 0.924) from must-abstain questions (≤ 0.020). But for questions we
+  wrote ourselves, "I was charged twice. What should I do?" scores 0.000
+  on the correct refund chunk, while "What do I do about a duplicate
+  payment?" scores 0.943. The unsupported subscription question scores
+  0.341, higher than these valid paraphrases.
+- **Cause:** `ms-marco-MiniLM-L6-v2` is small and trained on web search
+  pairs; it rewards shared words more than shared meaning. The 6
+  calibration questions are worded close to the documents, so they hide
+  this weakness.
+- **Solution:** Pending. Keep both scores on every hit (cosine and
+  re-rank score); do not threshold on the re-rank score alone; test step 5
+  on own paraphrase probes. Production: a stronger re-ranker (e.g.
+  `bge-reranker-v2-m3`) or a hosted re-rank API.
+- **Lesson:** A great number on a small, well-worded set can hide a
+  failure on real user wording. Probe models with paraphrases.
+
+### 2026-12-10 — Model download fetched 849 MB instead of 88 MB
+
+- **Area:** setup
+- **Status:** solved for the future; extra files still in the cache
+- **Problem:** `snapshot_download` of the re-ranker downloaded every
+  format in the repository (ONNX ×9, OpenVINO, Flax, PyTorch,
+  safetensors): 849 MB, of which only 88 MB are used.
+- **Cause:** Without `allow_patterns`, the Hugging Face hub downloads all
+  files of a model repository.
+- **Solution:** Verified the 6 files the model needs; the README download
+  command now uses `allow_patterns`. Removing the extra 760 MB from the
+  cache needs the user's approval.
+- **Lesson:** Always list the files to download (`allow_patterns`), and
+  check a repository's file list and size before downloading.
+
 ### 2026-12-10 — Hidden characters let attacks slip past the injection rules
 
 - **Area:** safety (prompt injection)

@@ -290,6 +290,7 @@ Retrieval pipeline: `question → 1. input guard → 2. search children →
 - [x] Step 2 — Search connected to the guard (`src/pipeline.py`, `search` command)
 - [x] Step 2b — Hybrid search: vector + BM25 in Qdrant, fused with RRF (`src/lexical.py`)
 - [x] Step 3 — Safety filter: text normalisation, index-time injection scan, child filter, question check (`src/sanitize.py`, `src/injection.py`)
+- [x] Step 4 — Re-ranking: 10 candidates → cross-encoder → top 3 (`src/reranker.py`)
 - [ ] Top-k retrieval with an evidence threshold / abstention rule
 - [ ] `src/generation.py`: deterministic extractive answer (no API key)
 - [ ] Optional: LLM provider via `.env` (Groq / Mistral / OpenAI …) with a
@@ -683,6 +684,102 @@ refused by the guard and logged. Limits: only the most common look-alike
 letters are mapped; paraphrased and non-English attacks still need an ML
 classifier.
 
+### Step 4 — Re-ranking with a cross-encoder ✅
+
+**What we did:** Added a re-ranking step after the safety filter. Search
+fetches 10 candidate children, flagged ones are removed, a cross-encoder
+scores every (question, chunk) pair, and the best 3 are kept.
+
+**Bi-encoder vs. cross-encoder:**
+
+| | Bi-encoder (our embedding model, step 2) | Cross-encoder (re-ranker, step 4) |
+|---|---|---|
+| How | question and chunk become vectors **separately**, then compared | question and chunk are read **together** in one pass |
+| Speed | fast; chunk vectors are computed once at index time | slow; one model run per (question, chunk) pair at question time |
+| Precision | good | better: sees how each question word relates to the chunk |
+| Use | search the whole index | re-order a short candidate list |
+
+This "retrieve, then re-rank" pattern is standard in production RAG:
+fetch 20–100 candidates cheaply, re-rank, keep 3–5.
+
+**What runs:**
+
+| Part | Model? | Technology |
+|---|---|---|
+| Re-ranker | **Yes: `cross-encoder/ms-marco-MiniLM-L6-v2`**, revision `233902d2`, ~88 MB of needed files, trained on MS MARCO (Bing search queries and passages), max 512 tokens | `sentence-transformers` `CrossEncoder`, CPU, local cache only |
+| Score | — | the model outputs a raw logit (about −11 to +11); a sigmoid maps it to 0–1 (`rerank_score`), readable as "probability relevant" |
+
+**Decisions:**
+- **Model choice:** the smallest widely used English cross-encoder; fits
+  our "small, local, CPU" setup. User approved the download.
+- **10 candidates → 3** (`RERANK_CANDIDATES`, `TOP_K`): with 22 chunks, 10
+  covers almost half the index; production uses 20–100.
+- **Safety filter before re-ranking:** blocked text never reaches any
+  model, and no compute is spent on it. Side effect: fetching 10
+  candidates refills the top 3 after a chunk is blocked (before, a blocked
+  hit left only 2).
+- **Chunk text for re-ranking = heading + paragraph** (`embedding_text`),
+  the same text the embedding model saw.
+- **Every hit keeps both scores:** `cosine` (bi-encoder) and
+  `rerank_score` (cross-encoder). Which one the threshold uses is decided
+  in step 5 / Phase 4, on calibration only.
+- **On by default** (`RERANK = True`), `search --no-rerank` to compare.
+  `compare-search` and `compare-models` stay without re-ranking, so earlier
+  results remain reproducible.
+
+**Tools:** `sentence-transformers` `CrossEncoder`, `huggingface_hub`
+(download, pinned revision). Production: a stronger, multilingual
+re-ranker (e.g. `BAAI/bge-reranker-v2-m3`, ~2.3 GB) or a hosted re-rank
+API (Cohere Rerank, Voyage), run on GPU; candidate count tuned on a
+labelled set.
+
+**Outputs:** `src/reranker.py` (`CrossEncoderReranker`, `rerank()`);
+`RERANKER`, `RERANK`, `RERANK_CANDIDATES` in `src/config.py`;
+`SearchHit.rerank_score`; step 4 in `src/pipeline.py`; `compare-rerank`
+command and `search --rerank/--no-rerank`; `tests/test_rerank.py` (6 tests,
+fake re-ranker); `tests/test_real_model.py` (+4 tests with the real
+re-ranker, skipped if not cached).
+
+**Result / lesson:** 155 tests pass. Calibration only (`compare-rerank`;
+"best" = highest score among the top 3):
+
+| Pipeline | recall@3 | MRR@3 | evidence score | lowest best, answerable | highest best, must abstain | gap |
+|---|---:|---:|---|---:|---:|---:|
+| hybrid | 1.000 | 1.000 | cosine | 0.495 | 0.427 | +0.068 |
+| hybrid 10 → re-rank → 3 | 1.000 | 1.000 | cosine | 0.495 | 0.390 | +0.106 |
+| hybrid 10 → re-rank → 3 | 1.000 | 1.000 | **re-rank score** | **0.924** | **0.020** | **+0.904** |
+
+On calibration the re-rank score separates answerable from must-abstain
+questions far better than cosine (+0.904 vs. +0.068).
+
+**But own probe questions show a serious weakness (paraphrases).** Scores
+of the correct chunk (`billing-refunds` paragraph 0) for questions we
+wrote ourselves, not from the evaluation sets:
+
+| Question | Re-rank score |
+|---|---:|
+| What do I do about a duplicate payment? | 0.943 |
+| Can I get a refund for a double charge? | 0.039 |
+| I got charged two times, can I get my money back? | 0.001 |
+| How do I get my money back after paying twice? | 0.001 |
+| I was charged twice. What should I do? | 0.000 |
+
+And "Can I cancel my subscription and get a refund?" (must abstain) gets
+0.341 on `invoice-corrections`, higher than these valid questions.
+The small MS MARCO model rewards shared words ("duplicate payment") and
+misses meaning ("charged twice"); the bi-encoder handles these paraphrases
+(cosine 0.40–0.45).
+
+- **Consequence:** a threshold on the re-rank score alone would wrongly
+  refuse valid paraphrased questions. The calibration gap of +0.904 rests
+  on 6 questions worded close to the documents and overstates the real
+  separation.
+- **For step 5:** do not rely on one score; consider combining cosine and
+  re-rank score, and test on extra paraphrase questions we write
+  ourselves (not on `questions.json`).
+- Lesson: measure a model on the kind of wording real users type, not
+  only on the provided set.
+
 ## Phase 4 — Calibration
 
 Branch: `calibration`
@@ -724,6 +821,7 @@ Branch: `evaluation-report`
 | Embedding model | `all-MiniLM-L6-v2`, `all-mpnet-base-v2`, `multilingual-e5-small` (all cached locally) | **`all-mpnet-base-v2`**, selected after comparing all three on calibration: MRR 1.000, gap +0.068 |
 | Vector backend | Qdrant local vs. FAISS | Qdrant local: stores metadata (payload) and filters by it; FAISS stores vectors only |
 | Search type | vector only vs. BM25 only vs. hybrid; BM25 in Qdrant vs. separate library | Hybrid (vector + BM25) inside Qdrant, fused with RRF; cosine kept per hit for the threshold. See Phase 3, Step 2b |
+| Re-ranking | none vs. cross-encoder (small MS MARCO vs. large multilingual vs. hosted API) | `cross-encoder/ms-marco-MiniLM-L6-v2`, 10 candidates → 3, after the safety filter; score kept next to cosine. Weak on paraphrases. See Phase 3, Step 4 |
 | Prompt-injection defence | search-time scan only vs. index-time scan + filter; rules vs. ML classifier; remove document vs. paragraph vs. sentence | Defence in depth: text normalisation first, then index-time scan (flag child, clean parent text) + search-time child filter + question check; rules; remove the paragraph only. See Phase 3, Step 3 |
 | Abstention rule | score threshold, margin, keyword/applicability check | |
 | Generation | extractive only vs. + LLM provider | |
@@ -751,6 +849,7 @@ Updated after every phase. Grouped for the presentation.
 | Pipeline | `src/pipeline.py` (plain Python) | Runs the steps in order and stops early | 3 |
 | Keyword search | BM25 (own term weights, `zlib.crc32` word IDs), Qdrant RRF fusion | Exact words and codes; hybrid with vector search | 3 |
 | Injection defence | Python `re` (OWASP-based patterns), `logging` (`northstar.safety`) (production: Meta Prompt Guard / DeBERTa classifier) | Detect prompt injection in documents and questions; log safety events | 3 |
+| Re-ranker | `sentence-transformers` `CrossEncoder`, model `cross-encoder/ms-marco-MiniLM-L6-v2` (pinned revision, local cache), sigmoid on logits | Re-order 10 candidates by relevance, keep 3 | 3 |
 | Text normalisation | Python `unicodedata` (NFKC, categories Cf/Cc), look-alike letter map (production: Unicode TS #39 confusables) | Remove hidden characters and comments before detection | 3 |
 
 ## Timeline
@@ -780,3 +879,4 @@ One line per step, in order. This is the story of the presentation.
 | 19 | 2026-12-10 | Added search tests with the real MPNet model | `tests/test_real_model.py`, 11 tests |
 | 20 | 2026-12-10 | Built the prompt-injection defence: index-time scan, child filter, question check | `src/injection.py`, 21 tests |
 | 21 | 2026-12-10 | Added text normalisation (layer 0) before injection detection | `src/sanitize.py`, 22 tests |
+| 22 | 2026-12-10 | Downloaded the cross-encoder; added re-ranking; compared on calibration and own paraphrase probes | `src/reranker.py`, 10 tests |
