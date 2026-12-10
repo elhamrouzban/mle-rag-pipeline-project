@@ -5,7 +5,8 @@ import pytest
 from src.config import CHUNK_MAX_TOKENS, DEFAULT_MODEL_KEY, EMBEDDING_MODELS, EVALUATION_DIR, SEARCH_MODES
 from src.evaluation import load_cases
 from src.indexing import build_index
-from src.pipeline import search
+from src.generation import ExtractiveGenerator
+from src.pipeline import answer, search
 
 try:
     from src.embeddings import SentenceTransformerEmbedder
@@ -104,3 +105,17 @@ def test_reranked_calibration_question_finds_its_document_first(retriever, case)
 def test_frozen_thresholds_decide_every_calibration_case_correctly(retriever, case):
     result = search(case.question, retriever, reranker=RERANKER)
     assert result.evidence.enough != case.should_abstain
+
+
+# --- Full pipeline with the extractive generator (no API key) ---
+
+@needs_reranker
+@pytest.mark.parametrize("case", CALIBRATION, ids=lambda c: c.id)
+def test_ask_answers_or_abstains_on_calibration(retriever, case):
+    result = answer(case.question, retriever, ExtractiveGenerator(EMBEDDER), reranker=RERANKER)
+    if case.should_abstain:
+        assert result.status == "abstained"
+    else:
+        assert result.status == "answered"
+        assert set(case.expected_sources) & set(result.citations)
+        assert set(result.citations) <= set(result.evidence_ids)

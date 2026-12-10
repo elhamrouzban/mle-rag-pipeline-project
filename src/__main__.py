@@ -6,6 +6,7 @@
     uv run python -m src compare-rerank
     uv run python -m src calibrate-evidence
     uv run python -m src check-probes
+    uv run python -m src ask "<question>" [--extractive] [--provider ollama]
     uv run python -m src search "<question>" [--mode dense|lexical|hybrid] [--no-rerank]
 """
 
@@ -35,7 +36,9 @@ from .embeddings import SentenceTransformerEmbedder
 from .evaluation import load_cases, recall_at_k, reciprocal_rank
 from .evidence import best_scores, midpoint_threshold
 from .indexing import build_index, open_index
-from .pipeline import filter_injected, search
+from .generation import ExtractiveGenerator
+from .llm import llm_from_env
+from .pipeline import answer, filter_injected, search
 from .reranker import CrossEncoderReranker, rerank
 
 
@@ -245,6 +248,27 @@ def cmd_check_probes(args: argparse.Namespace) -> None:
     print(f"Must-abstain abstained: {right[True]}/{n_abs}")
 
 
+def cmd_ask(args: argparse.Namespace) -> None:
+    """Answer one question with citations, or abstain (full pipeline)."""
+
+    embedder = SentenceTransformerEmbedder(EMBEDDING_MODELS[DEFAULT_MODEL_KEY], local_files_only=True)
+    retriever = open_index(embedder, QDRANT_PATH, PARENT_DB_PATH)
+    try:
+        extractive = ExtractiveGenerator(embedder)
+        llm = None if args.extractive else llm_from_env(args.provider)
+        generator = llm or extractive
+        reranker = CrossEncoderReranker() if RERANK else None
+        result = answer(args.question, retriever, generator, reranker=reranker, fallback=extractive)
+        print(f"Mode: {result.mode or '-'}  Status: {result.status}"
+              + (f"  Reason: {result.reason}" if result.reason else ""))
+        if result.evidence_ids:
+            print(f"Evidence: {', '.join(result.evidence_ids)}")
+        print(f"\n{result.text}")
+    finally:
+        retriever.index.close()
+        retriever.parents.close()
+
+
 def cmd_search(args: argparse.Namespace) -> None:
     """Run steps 1-2 (input guard, search) on one question against the stored index."""
 
@@ -307,6 +331,13 @@ def main() -> None:
 
     p_pr = sub.add_parser("check-probes", help="Run own probe questions with frozen thresholds")
     p_pr.set_defaults(func=cmd_check_probes)
+
+    p_ask = sub.add_parser("ask", help="Answer a question with citations, or abstain")
+    p_ask.add_argument("question")
+    p_ask.add_argument("--extractive", action="store_true",
+                       help="use the deterministic generator even if an API key is set")
+    p_ask.add_argument("--provider", help="override LLM_PROVIDER from .env, e.g. ollama")
+    p_ask.set_defaults(func=cmd_ask)
 
     p_search = sub.add_parser("search", help="Input guard + search for one question")
     p_search.add_argument("question")
