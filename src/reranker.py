@@ -18,7 +18,7 @@ import math
 from dataclasses import replace
 from typing import Protocol
 
-from .config import RERANKER, RerankerSpec
+from .config import RERANK_NO_OPINION, RERANKER, RerankerSpec
 from .models import SearchHit
 
 
@@ -48,13 +48,27 @@ class CrossEncoderReranker:
         return [1.0 / (1.0 + math.exp(-float(x))) for x in logits]
 
 
-def rerank(question: str, hits: list[SearchHit], reranker: Reranker, top_k: int) -> list[SearchHit]:
+def rerank(
+    question: str,
+    hits: list[SearchHit],
+    reranker: Reranker,
+    top_k: int,
+    no_opinion: float = RERANK_NO_OPINION,
+) -> list[SearchHit]:
     """Score every hit with the cross-encoder, best first, keep ``top_k``.
 
     The chunk is scored with its heading (``embedding_text``), the same text
     the embedding model saw. Cosine similarity is kept on each hit.
+
+    Fallback: if no hit reaches ``no_opinion``, the re-ranker considers none
+    of them relevant and its tiny score differences are noise; the hits are
+    then ordered by cosine similarity (the semantic signal) instead.
     """
 
     scores = reranker.score(question, [h.child.embedding_text for h in hits])
     scored = [replace(hit, rerank_score=s) for hit, s in zip(hits, scores, strict=True)]
-    return sorted(scored, key=lambda h: h.rerank_score, reverse=True)[:top_k]
+    if scored and max(scores) < no_opinion:
+        key = lambda h: h.cosine if h.cosine is not None else h.score  # noqa: E731
+    else:
+        key = lambda h: h.rerank_score  # noqa: E731
+    return sorted(scored, key=key, reverse=True)[:top_k]

@@ -73,3 +73,25 @@ def test_reranking_refills_top_k_after_blocking(spy, fake_reranker):
     with_rr = search("example of malicious content for security testing", spy, top_k=3,
                      reranker=fake_reranker, candidates=10)
     assert len(without.hits) < 3 and len(with_rr.hits) == 3
+
+
+class FixedReranker:
+    def __init__(self, scores):
+        self.scores = scores
+
+    def score(self, question, texts):
+        return self.scores[: len(texts)]
+
+
+def test_reranker_without_opinion_keeps_cosine_order():
+    hits = [_hit("low", "x", 0.10), _hit("high", "y", 0.60), _hit("mid", "z", 0.40)]
+    # All scores below 0.5: noise, so the cosine order wins.
+    out = rerank("q", hits, FixedReranker([0.003, 0.000, 0.001]), top_k=3)
+    assert [h.child.chunk_id for h in out] == ["high", "mid", "low"]
+    assert [h.rerank_score for h in out] == [0.000, 0.001, 0.003]  # scores still reported
+
+
+def test_reranker_with_opinion_overrides_cosine_order():
+    hits = [_hit("a", "x", 0.10), _hit("b", "y", 0.60)]
+    out = rerank("q", hits, FixedReranker([0.90, 0.20]), top_k=2)
+    assert [h.child.chunk_id for h in out] == ["a", "b"]

@@ -15,7 +15,7 @@ from uuid import NAMESPACE_URL, uuid5
 import numpy as np
 from qdrant_client import QdrantClient, models
 
-from .config import HYBRID_CANDIDATES, SEARCH_MODE, SEARCH_MODES
+from .config import HYBRID_CANDIDATES, HYBRID_WEIGHTS, SEARCH_MODE, SEARCH_MODES
 from .embeddings import Embedder
 from .lexical import document_vectors, query_vector
 from .models import Child, RetrievedParent, SearchHit
@@ -91,17 +91,20 @@ class ChildIndex:
         self, dense_query: np.ndarray, question: str, limit: int,
         candidates: int = HYBRID_CANDIDATES,
     ) -> list[SearchHit]:
-        """Dense and BM25 candidates fused with Reciprocal Rank Fusion (RRF).
+        """Dense and BM25 candidates fused with weighted Reciprocal Rank Fusion (RRF).
 
         RRF uses ranks, not raw scores, so cosine and BM25 scales never mix.
+        Each list's contribution is multiplied by its weight (HYBRID_WEIGHTS).
         """
 
         prefetch = [models.Prefetch(query=dense_query.tolist(), using=DENSE, limit=candidates)]
+        weights = [HYBRID_WEIGHTS[0]]
         sparse = query_vector(question)
         if sparse is not None:
             prefetch.append(models.Prefetch(query=sparse, using=SPARSE, limit=candidates))
+            weights.append(HYBRID_WEIGHTS[1])
         response = self.client.query_points(
-            COLLECTION, prefetch=prefetch, query=models.FusionQuery(fusion=models.Fusion.RRF),
+            COLLECTION, prefetch=prefetch, query=models.RrfQuery(rrf=models.Rrf(weights=weights)),
             limit=limit, with_payload=True, with_vectors=[DENSE],
         )
         return self._hits(response.points, dense_query)
