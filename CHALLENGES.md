@@ -25,6 +25,53 @@ Copy this block for each new challenge.
 
 <!-- Add new entries below this line, newest first. -->
 
+### 2026-12-10 — Re-ranked top 3 crowded out a second relevant document
+
+- **Area:** retrieval
+- **Status:** open (recommendation 2 in the report)
+- **Problem:** On the final set, q09 and q13 need two documents. Our top 3
+  held two paragraphs of the same document plus an unrelated one, so the
+  second expected document was missing (recall 0.5 each, 0.923 overall).
+  The simpler reference solution found both.
+- **Cause:** top_k counts children (paragraphs), not documents, and the
+  cross-encoder scored the second document's paragraph low.
+- **Solution:** Not changed after the final run (rule 2). Recommended: at
+  most 2 children per document, or re-rank at parent level, checked on
+  calibration first.
+- **Lesson:** Rank at the level you cite. Measure document diversity, not
+  only "is the right document first".
+
+### 2026-12-10 — LLM reply rejected on q10, raw reply not stored
+
+- **Area:** generation / evaluation
+- **Status:** open (recommendation 3 in the report)
+- **Problem:** In the final run, the LLM's reply to q10 (the question about
+  prompt injection) was not the agreed JSON. The output check rejected it
+  and the extractive fallback answered. We cannot say why, because only the
+  reason was stored, not the reply itself.
+- **Cause:** Free-text JSON parsing; a 9B local model does not always keep
+  the format, possibly less so on a topic about instructions.
+- **Solution:** The safety design worked (no bad output reached the user).
+  To do: use structured-output / JSON-schema mode and log every rejected
+  raw reply.
+- **Lesson:** Fallbacks hide failures from users but must not hide them
+  from developers: log what was rejected, not just that it was.
+
+### 2026-12-10 — Perfect citation scores hid weak answers
+
+- **Area:** evaluation
+- **Status:** solved (by the rubric design)
+- **Problem:** On the final set, citation correctness was 1.000 in both
+  modes, yet the extractive q09 answer did not answer the question
+  (relevance 0), and the LLM q14 answer added "after review", which is not
+  in the policy.
+- **Cause:** A correct citation only shows *where* the answer came from,
+  not that it is complete or that every claim is supported.
+- **Solution:** Report relevance (required terms) and faithfulness
+  (literal for extractive, strict manual review for LLM) next to citation
+  correctness; both cases are analysed in the report.
+- **Lesson:** Never judge a RAG answer by its citations alone.
+
 ### 2026-12-10 — Local LLM is not reproducible even with temperature 0 and a seed
 
 - **Area:** evaluation / generation

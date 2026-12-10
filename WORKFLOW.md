@@ -1210,20 +1210,102 @@ relevance metric (e.g. an LLM judge whose own accuracy is measured against
 human labels), automated faithfulness (NLI or a judge model), and several
 runs per setting to report the spread of LLM scores, not one number.
 
-## Phase 5 — Evaluation and report (Milestone 3)
+## Phase 5 — Evaluation and report (Milestone 3) ✅
 
-Branch: `evaluation-report`
+Branch: `evaluation-report` (started from `calibration`)
 
-- [ ] `src/evaluation.py`: recall@k, MRR, answer relevance, faithfulness,
-      decision accuracy — each with a written rubric
-- [ ] Run all of `questions.json` through the same end-to-end pipeline
-- [ ] Write `reports/evaluation_report.md`:
+- [x] `src/evaluation.py`: recall@k, MRR, answer relevance, faithfulness,
+      decision accuracy — each with a written rubric (done in Phase 4)
+- [x] Run all of `questions.json` through the same end-to-end pipeline
+- [x] Write `reports/evaluation_report.md`:
   - configuration and generation mode
   - metrics table and per-question table
   - analysis of ≥ 2 failures or fragile successes
   - chosen threshold and the calibration evidence
   - 3 prioritised improvement recommendations
-- [ ] Answer the 4 submission questions (README or report)
+- [x] Answer the 4 submission questions (in the report, section 8)
+
+**What we did**
+
+1. **`evaluate` command** (`uv run python -m src evaluate`). It runs
+   `questions.json` through the full pipeline with the frozen settings, once
+   per generation mode (extractive and local LLM). It uses the same
+   functions and tables as `calibrate`, so the final run is scored exactly
+   like calibration. Before the final run, a refactor check confirmed that
+   `calibrate` still gives identical extractive results.
+2. **One-shot guard:** `evaluate` refuses to run again if
+   `reports/evaluation_answers.json` exists. `--force` is for reproduction
+   only, and that must be said in the report. This makes "run once, do not
+   re-tune" a property of the code, not only a promise.
+3. **Audit trail:** each run stores the time, the git commit, every answer
+   text, its citations, the ranked documents and the exact evidence given
+   to the generator (`reports/evaluation_answers.json`). We saved these
+   because the local LLM is not reproducible (Phase 4).
+4. **Ran `questions.json` once:** 2026-12-10 23:16, commit `c0f55ef`,
+   about 2 minutes for both modes.
+5. **After the run (diagnosis, no changes):**
+   - recorded the best cosine and re-rank score per question;
+   - checked the 12 LLM answers claim by claim against the source
+     documents (manual faithfulness rubric);
+   - compared with the reference solution's report.
+6. **Wrote `reports/evaluation_report.md`:** configuration, rubric,
+   summary, per-question table, 6 analysed cases, label notes, threshold
+   evidence, 3 prioritised recommendations, the 4 submission questions,
+   and limitations.
+
+**Results (questions.json, 16 questions: 13 supported, 3 unsupported)**
+
+| Metric | Extractive | Local LLM `qwen3.5:9b` | Reference solution |
+|---|---:|---:|---:|
+| Decision accuracy | 1.000 (16/16) | 1.000 (16/16) | 1.000 |
+| recall@3 | 0.923 | 0.923 | 1.000 |
+| MRR@3 | 1.000 | 1.000 | 0.962 |
+| Answer relevance | 0.846 | 0.962 | 1.000 |
+| Citation correctness | 1.000 | 1.000 | 1.000 |
+| Faithfulness | 1.000 (literal) | 12/13 (11/12 manual strict + 1 extractive fallback) | 1.000 (literal) |
+
+Main findings:
+
+- **q09: fragile success.** Cosine 0.295 is far below the threshold of
+  0.461; only the re-ranker (0.821) kept it answered. The extractive
+  answer quoted true but irrelevant sentences (relevance 0).
+- **q09 and q13: recall 0.5.** Two paragraphs from the same document
+  filled the top 3 and pushed out the second expected document. The
+  reference solution, without a re-ranker, found both.
+- **q10:** the LLM reply was not valid JSON. The output check rejected it
+  and the extractive fallback answered (safe, but the raw reply was not
+  stored).
+- **q14:** the LLM added "after review", which is not in the policy, so
+  under the strict manual rubric the answer is not fully faithful. Citation
+  checks cannot see this.
+- **Abstentions:** 3/3 correct with a wide margin, but the final set has
+  no *nearby* unsupported questions, so this says little about the risky
+  cases.
+- **Safety:** the poisoned paragraph was a candidate in 4 questions (q05,
+  q07, q10, q11) and was removed every time.
+
+**Tools:** `evaluate` command (`argparse`, `subprocess` for the git
+commit, `json`), `src/evaluation.py`, Ollama `qwen3.5:9b`; manual review
+against `data/knowledge_base/`.
+
+**Outputs:** `reports/evaluation_report.md` (the deliverable),
+`reports/evaluation_results.md` (machine tables),
+`reports/evaluation_answers.json` (raw answers and evidence).
+
+**Result / lesson:** Our more complex stack makes every decision correct
+and always puts the right document first. On this small set, though, the
+simpler reference scores higher on recall and term coverage. Extra
+components have costs as well as benefits: the re-ranker saved q09's
+decision but crowded out q09's second document. Perfect citation
+correctness hid two weak answers (q09 extractive, q14 LLM); only the
+relevance metric and the manual faithfulness check found them.
+
+**Production view:** at scale, the final evaluation would be a held-out
+set of hundreds of real, labelled tickets including nearby-unsupported
+ones. It would use repeated LLM runs with confidence intervals, a measured
+semantic judge for relevance and faithfulness, and the same report
+regenerated automatically in CI for every change, plus shadow testing with
+support colleagues before go-live.
 
 ## Phase 6 — Final check
 
@@ -1279,7 +1361,7 @@ Updated after every phase. Grouped for the presentation.
 | Evidence threshold | plain Python, midpoint calibration rule; own probe set (`data/probes/probes.json`) | Abstain when evidence is weak; diagnose the rule on own questions | 3 |
 | Generation | LangChain `init_chat_model` (Groq, Mistral, OpenAI, Google, OpenRouter), `python-dotenv`; MPNet for extractive sentence choice | Cited answers; optional LLM, deterministic fallback | 3 |
 | Local LLM | **Ollama** 0.40 with **`qwen3.5:9b`** (local, no key), OpenAI-compatible endpoint via `langchain-openai`, thinking off | LLM answers without sending data off the computer | 3 |
-| Evaluation | `src/evaluation.py` (own deterministic metrics: recall@k, MRR, decision accuracy, required-term relevance, citation correctness, literal faithfulness), `calibrate` command | Score calibration and final runs with one rubric | 4 |
+| Evaluation | `src/evaluation.py` (own deterministic metrics: recall@k, MRR, decision accuracy, required-term relevance, citation correctness, literal faithfulness), `calibrate` and `evaluate` commands | Score calibration and final runs with one rubric; one-shot final run with stored answers | 4, 5 |
 | Text normalisation | Python `unicodedata` (NFKC, categories Cf/Cc), look-alike letter map (production: Unicode TS #39 confusables) | Remove hidden characters and comments before detection | 3 |
 
 ## Timeline
@@ -1318,3 +1400,7 @@ One line per step, in order. This is the story of the presentation.
 | 28 | 2026-12-10 | Wrote end-to-end metrics with rubrics; added `calibrate` command | `src/evaluation.py`, 8 tests |
 | 29 | 2026-12-10 | Ran calibration: `top_k` sweep and full pipeline in both modes; checked LLM repeatability (not reproducible) | `reports/calibration.md` |
 | 30 | 2026-12-10 | Froze all settings; chose to evaluate both generation modes | `src/config.py` FROZEN header |
+| 31 | 2026-12-10 | Committed Phase 4; started Phase 5 branch `evaluation-report` | 4 commits on `calibration` |
+| 32 | 2026-12-10 | Added the one-shot `evaluate` command with stored answers and commit id | `src/__main__.py` |
+| 33 | 2026-12-10 | Ran `questions.json` once in both modes: decision accuracy 1.0, recall@3 0.923, relevance 0.846 / 0.962 | `reports/evaluation_results.md`, `reports/evaluation_answers.json` |
+| 34 | 2026-12-10 | Manual faithfulness review (11/12 LLM strict), failure analysis, wrote the report | `reports/evaluation_report.md` |
