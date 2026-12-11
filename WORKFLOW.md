@@ -1307,6 +1307,69 @@ semantic judge for relevance and faithfulness, and the same report
 regenerated automatically in CI for every change, plus shadow testing with
 support colleagues before go-live.
 
+## Phase 5b — Chat web UI ✅
+
+- [x] `src/chat.py`: `ChatService` loads the models once and answers through
+      the same frozen pipeline as `ask` and `evaluate`
+- [x] `app.py`: Streamlit chat page (`uv run streamlit run app.py`)
+- [x] Tests: `tests/test_chat.py` (3 tests); full suite 305 passed
+- [x] Checked with the real models and Streamlit `AppTest`
+- [x] Fixed: Streamlit printed its internal help text on the page (see
+      [CHALLENGES.md](CHALLENGES.md))
+
+**What we did.** Added a browser chat page so people can ask questions
+without the command line. Each answer shows a status badge (answered,
+abstained, stopped by the input guard), the cited answer, the generator
+used and the time, and the cited sources (title and ID) with their text
+behind a "Show source text" toggle. Uncited evidence is not shown, because
+it looked unrelated to the answer. `.streamlit/config.toml` hides the
+developer menu and the Deploy button. The sidebar selects the generator:
+`extractive` (no LLM) or any LLM provider that is usable now (`ollama`, or a
+hosted provider whose API key is in `.env`); default `ollama`.
+
+**Why.** The UI must not change what was evaluated. All logic stays in
+`src/`; `app.py` only displays. `ChatService` calls `pipeline.answer` with
+the frozen settings, the cross-encoder re-ranker and the extractive
+fallback, exactly like `ask`.
+
+**Decisions.**
+- *Framework:* Streamlit (chat widgets built in, pure Python, one file)
+  over Gradio (similar, less common in our course) and FastAPI + a
+  JavaScript front end (production choice, too much for a demo).
+- *Index opened per question, behind a lock:* SQLite connections cannot be
+  shared between the web server's threads, and local Qdrant allows one open
+  client per folder. Opening the small index takes milliseconds; the heavy
+  models (MPNet, cross-encoder) are loaded once and cached.
+- *No chat memory:* every question is answered on its own, like the
+  evaluated pipeline. Follow-up questions must be complete questions. Adding
+  memory would need question rewriting and a new evaluation.
+
+**Tools.** Streamlit 1.68 (`st.chat_message`, `st.chat_input`,
+`st.cache_resource`, `streamlit.testing.v1.AppTest`).
+
+**Outputs.** [app.py](app.py), [src/chat.py](src/chat.py),
+[tests/test_chat.py](tests/test_chat.py).
+
+**Result / lesson.** Real-model check: the rate-limit question was answered
+with `[technical-api-limits]` (Ollama, 25 s cold start, about 9 s after);
+the student-discount question abstained; "hi" got the guard reply. Keeping
+the UI as a thin layer means the evaluation results still describe what
+users see.
+
+**Known limitation: no conversation memory.** Every message is answered
+as a standalone question; earlier turns are not used. A follow-up such as
+"and for annual plans?" therefore abstains or answers another topic. Users
+must ask complete questions (the sidebar says so). Fixing it needs a
+question-rewriting step (follow-up + last turns → standalone question,
+before the input guard) and a new multi-turn evaluation set, because both
+current sets are single-turn. Logged in [CHALLENGES.md](CHALLENGES.md).
+
+**Production view:** a production chat would run the pipeline as an API
+service (FastAPI) with a server-based Qdrant and Postgres instead of local
+files, add login and per-user access control on documents, stream the LLM
+answer, collect user feedback (thumbs up/down) for the next evaluation set,
+and log only IDs and statuses, never question text.
+
 ## Phase 6 — Final check
 
 - [ ] All tests pass (`uv run pytest`)
@@ -1333,6 +1396,7 @@ support colleagues before go-live.
 | Applicability check | separate step (key terms, NLI) vs. inside the generator | Inside the generator (LLM `applies` flag); extractive relies on step 5. See Phase 3, Step 6 |
 | Relevance / faithfulness | deterministic rubric vs. LLM judge | Deterministic: relevance = literal `required_terms` coverage; faithfulness = literal support for extractive, manual review with a written rubric for LLM answers. See Phase 4 |
 | `top_k` | 1, 3, 5 | 3: all equal on calibration, chosen by principle. See Phase 4 |
+| Chat UI | Streamlit vs. Gradio vs. FastAPI + JavaScript | Streamlit page as a thin layer over `src/chat.py`; index opened per question behind a lock; no chat memory. See Phase 5b |
 | Generation mode evaluated | extractive only vs. LLM only vs. both | Both: extractive = reproducible baseline, local LLM = main system. See Phase 4 |
 
 ## Tools used
@@ -1362,6 +1426,7 @@ Updated after every phase. Grouped for the presentation.
 | Generation | LangChain `init_chat_model` (Groq, Mistral, OpenAI, Google, OpenRouter), `python-dotenv`; MPNet for extractive sentence choice | Cited answers; optional LLM, deterministic fallback | 3 |
 | Local LLM | **Ollama** 0.40 with **`qwen3.5:9b`** (local, no key), OpenAI-compatible endpoint via `langchain-openai`, thinking off | LLM answers without sending data off the computer | 3 |
 | Evaluation | `src/evaluation.py` (own deterministic metrics: recall@k, MRR, decision accuracy, required-term relevance, citation correctness, literal faithfulness), `calibrate` and `evaluate` commands | Score calibration and final runs with one rubric; one-shot final run with stored answers | 4, 5 |
+| Web UI | **Streamlit** 1.68 (`st.chat_message`, `st.chat_input`, `AppTest` for checks) | Browser chat page over the frozen pipeline | 5b |
 | Text normalisation | Python `unicodedata` (NFKC, categories Cf/Cc), look-alike letter map (production: Unicode TS #39 confusables) | Remove hidden characters and comments before detection | 3 |
 
 ## Timeline
@@ -1404,3 +1469,4 @@ One line per step, in order. This is the story of the presentation.
 | 32 | 2026-12-10 | Added the one-shot `evaluate` command with stored answers and commit id | `src/__main__.py` |
 | 33 | 2026-12-10 | Ran `questions.json` once in both modes: decision accuracy 1.0, recall@3 0.923, relevance 0.846 / 0.962 | `reports/evaluation_results.md`, `reports/evaluation_answers.json` |
 | 34 | 2026-12-10 | Manual faithfulness review (11/12 LLM strict), failure analysis, wrote the report | `reports/evaluation_report.md` |
+| 35 | 2026-12-11 | Built the Streamlit chat UI over the frozen pipeline | `app.py`, `src/chat.py`, 3 tests |
