@@ -25,6 +25,72 @@ Copy this block for each new challenge.
 
 <!-- Add new entries below this line, newest first. -->
 
+### 2026-12-11 — Broad question "What is the refund policy" abstained
+
+- **Area:** threshold
+- **Status:** open (settings frozen; not re-tuned after the final run)
+- **Problem:** In the chat UI, "What is the refund policy" abstained,
+  although `billing-refunds` is the only refund policy and was ranked
+  first. Best cosine by wording: without "?" 0.4446, with "?" 0.4606 (both
+  below 0.461, so both abstain); "How do refunds work?" 0.4627 (answers);
+  "Can I get a refund for a duplicate payment?" 0.5960 (answers). The
+  re-ranker gave all of them less than 0.1.
+- **Cause:** The policy is narrow (refunds only for duplicate payments;
+  everything else goes to programme operations), so a broad question is
+  only moderately similar to it. The 0.461 threshold was set with the
+  midpoint rule on 6 calibration questions, so short, broad questions sit
+  right on the edge, and one punctuation mark can decide. The MS MARCO
+  re-ranker is weak on such paraphrases (known since Phase 3, Step 4).
+- **Solution:** Not changed: thresholds are frozen and must not be re-tuned
+  after the final evaluation. Users get a safe abstention, not a wrong
+  answer. Next version: a larger calibration set with broad questions
+  ("what is the X policy"), a margin around the threshold that triggers an
+  LLM applicability check instead of abstaining, or a short summary per
+  document as an extra search target.
+- **Lesson:** A threshold from a handful of examples is fragile near its
+  edge. Test with the short, vague questions real users type, not only
+  with well-formed evaluation questions.
+
+### 2026-12-11 — Chat page showed Streamlit's internal help text
+
+- **Area:** other (UI)
+- **Status:** solved
+- **Problem:** After the first question, the chat page showed long code-like
+  text ("DeltaGenerator", "Creator of Delta protobuf messages", a table of
+  methods such as `color_picker`, `data_editor`, `dataframe`) between the
+  messages.
+- **Cause:** Streamlit "magic": a bare expression on its own line is
+  displayed on the page. The line
+  `show_reply(msg) if role == "assistant" else st.markdown(text)` returned a
+  Streamlit object, so Streamlit printed that object and its documentation.
+- **Solution:** Replaced the one-line expression with a normal `if / else`
+  statement. Also showed only the cited sources (the uncited evidence
+  section looked unrelated to the answer), with their text behind a
+  "Show source text" toggle, and hid the developer menu and Deploy button
+  in `.streamlit/config.toml`.
+- **Lesson:** In Streamlit scripts never use expressions as statements;
+  check the real page, not only `AppTest` (it did not flag the stray
+  element as an error).
+
+### 2026-12-11 — Chat UI has no conversation memory
+
+- **Area:** generation / other (UI)
+- **Status:** open (known limitation, documented)
+- **Problem:** In the Streamlit chat, a follow-up such as "and for annual
+  plans?" is answered on its own, without the earlier question. It usually
+  abstains or answers the wrong topic, although it looks like a chat.
+- **Cause:** The pipeline was built and evaluated for single, complete
+  questions (both evaluation sets are single-turn). The UI deliberately
+  reuses that pipeline unchanged, so what users see is what was evaluated.
+- **Solution:** Not changed. The limitation is shown in the UI sidebar and
+  in WORKFLOW Phase 5b. Users must ask complete questions. Possible fix:
+  rewrite each follow-up into a standalone question from the last turns
+  (an LLM "condense question" step) before the input guard, then run a new
+  multi-turn evaluation set before release.
+- **Lesson:** A chat interface creates the expectation of memory. Either
+  build and evaluate memory, or state clearly that every question stands
+  alone.
+
 ### 2026-12-10 — Re-ranked top 3 crowded out a second relevant document
 
 - **Area:** retrieval
